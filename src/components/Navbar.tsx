@@ -1,16 +1,7 @@
 import React, { useState } from 'react';
-import { 
-  Shield, 
-  ChevronDown, 
-  LogOut,
-  UserPlus,
-  BookOpen,
-  Lock,
-  Layers,
-  Sparkles
-} from 'lucide-react';
-import { UserSession, TabType } from '../types';
-import { INITIAL_USERS } from '../data/mockData';
+import { ChevronDown, LogOut, UserPlus, BookOpen } from 'lucide-react';
+import { UserSession, TabType, Lead } from '../types';
+import { SYSTEM_USERS } from '../data/initialData';
 
 interface NavbarProps {
   currentUser: UserSession;
@@ -20,6 +11,16 @@ interface NavbarProps {
   onLogout?: () => void;
   activeLeadsCount?: number;
   coursesCount?: number;
+  leads?: Lead[];
+}
+
+function getInitials(name: string): string {
+  return name
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map(w => w[0].toUpperCase())
+    .join('');
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -28,31 +29,39 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSelectTab,
   onSwitchUser,
   onLogout,
-  activeLeadsCount = 6,
-  coursesCount = 4
+  activeLeadsCount = 0,
+  coursesCount = 0,
+  leads = []
 }) => {
   const [showRoleDropdown, setShowRoleDropdown] = useState(false);
   const isStudent = currentUser.role === 'STUDENT';
-  const isAdmin = currentUser.role === 'ADMIN';
+
+  // Build list of switchable users: system roles + admitted students
+  const studentSessionsFromLeads: UserSession[] = leads.map(lead => ({
+    id: `lead-user-${lead.id}`,
+    name: lead.studentName,
+    email: lead.email || `${lead.studentName.toLowerCase().replace(/\s+/g, '.')}@student.sriyam`,
+    role: 'STUDENT',
+    studentDetails: {
+      rollNo: lead.id.toUpperCase(),
+      grade: lead.gradeApplying,
+      ipAddress: '127.0.0.1'
+    }
+  }));
+
+  const switchableUsers: UserSession[] = [...SYSTEM_USERS, ...studentSessionsFromLeads];
 
   return (
     <header className="sticky top-0 z-30 bg-white border-b border-slate-200/80 shadow-sm backdrop-blur-md">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-        
         {/* Left: Brand / Logo */}
         <div className="flex items-center space-x-3">
           <div className="w-9 h-9 rounded-xl bg-white p-1 border border-slate-200 shadow-sm flex items-center justify-center overflow-hidden ring-1 ring-emerald-500/20">
-            <img 
-              src="/sriyam-logo.jpg" 
-              alt="Sriyam Logo" 
-              className="w-full h-full object-contain"
-            />
+            <img src="/sriyam-logo.jpg" alt="Sriyam Logo" className="w-full h-full object-contain" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="font-bold text-slate-900 tracking-tight text-base leading-none">
-                SRIYAM
-              </span>
+              <span className="font-bold text-slate-900 tracking-tight text-base leading-none">SRIYAM</span>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase tracking-wider">
                 Safe
               </span>
@@ -63,7 +72,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         </div>
 
-        {/* Center: Main Navigation Tabs (Clean, Intuitive Pills) */}
+        {/* Center: Main Navigation Tabs */}
         <nav className="flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200/80">
           {!isStudent && (
             <button
@@ -76,9 +85,11 @@ export const Navbar: React.FC<NavbarProps> = ({
             >
               <UserPlus className="w-3.5 h-3.5 text-emerald-600" />
               <span>Admissions</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                currentTab === 'admissions' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
-              }`}>
+              <span
+                className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                  currentTab === 'admissions' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+                }`}
+              >
                 {activeLeadsCount}
               </span>
             </button>
@@ -94,9 +105,11 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             <BookOpen className="w-3.5 h-3.5 text-emerald-600" />
             <span>{isStudent ? 'My Courses' : 'Courses & Safe'}</span>
-            <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-              currentTab === 'courses' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
-            }`}>
+            <span
+              className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                currentTab === 'courses' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+              }`}
+            >
               {coursesCount}
             </span>
           </button>
@@ -104,37 +117,40 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Right: Role Switcher & User Menu */}
         <div className="flex items-center space-x-3">
-          
-          {/* Quick Demo Switcher */}
           <div className="relative">
             <button
               onClick={() => setShowRoleDropdown(!showRoleDropdown)}
               className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 transition"
-              title="Switch demo account (Admin vs Student)"
+              title="Switch Role or Preview Student Access"
             >
               <span className="text-slate-400">Role:</span>
-              <span className={`font-semibold ${
-                currentUser.role === 'ADMIN' ? 'text-purple-700' :
-                currentUser.role === 'TEACHER' ? 'text-blue-700' : 'text-emerald-700'
-              }`}>
+              <span
+                className={`font-semibold ${
+                  currentUser.role === 'ADMIN'
+                    ? 'text-purple-700'
+                    : currentUser.role === 'TEACHER'
+                      ? 'text-blue-700'
+                      : 'text-emerald-700'
+                }`}
+              >
                 {currentUser.role === 'ADMIN' ? 'Admin' : currentUser.role === 'TEACHER' ? 'Teacher' : 'Student'}
               </span>
               <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
             </button>
 
             {showRoleDropdown && (
-              <div 
-                className="absolute right-0 mt-2 w-72 rounded-xl bg-white shadow-xl border border-slate-200 py-2 z-40 animate-in fade-in slide-in-from-top-1"
+              <div
+                className="absolute right-0 mt-2 w-72 rounded-xl bg-white shadow-xl border border-slate-200 py-2 z-40 animate-in fade-in slide-in-from-top-1 max-h-80 overflow-y-auto"
                 onMouseLeave={() => setShowRoleDropdown(false)}
               >
                 <div className="px-3 py-1.5 border-b border-slate-100">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Switch Test User
+                    Switch Role / Preview Student
                   </span>
                 </div>
 
                 <div className="py-1">
-                  {INITIAL_USERS.map((user) => (
+                  {switchableUsers.map((user) => (
                     <button
                       key={user.id}
                       onClick={() => {
@@ -146,22 +162,25 @@ export const Navbar: React.FC<NavbarProps> = ({
                       }`}
                     >
                       <div className="flex items-center gap-2.5">
-                        <img 
-                          src={user.avatarUrl} 
-                          alt={user.name} 
-                          className="w-7 h-7 rounded-full object-cover border border-slate-200" 
-                        />
+                        <div className="w-7 h-7 rounded-full bg-slate-900 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                          {getInitials(user.name)}
+                        </div>
                         <div>
                           <div className="font-medium text-slate-900">{user.name}</div>
-                          <div className="text-[10px] text-slate-400">
-                            {user.role === 'STUDENT' ? user.studentDetails?.grade : user.role}
+                          <div className="text-[10px] text-slate-400 truncate max-w-[140px]">
+                            {user.role === 'STUDENT' ? user.studentDetails?.grade || user.email : user.email}
                           </div>
                         </div>
                       </div>
-                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                        user.role === 'ADMIN' ? 'bg-purple-100 text-purple-700' :
-                        user.role === 'TEACHER' ? 'bg-blue-100 text-blue-700' : 'bg-emerald-100 text-emerald-700'
-                      }`}>
+                      <span
+                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                          user.role === 'ADMIN'
+                            ? 'bg-purple-100 text-purple-700'
+                            : user.role === 'TEACHER'
+                              ? 'bg-blue-100 text-blue-700'
+                              : 'bg-emerald-100 text-emerald-700'
+                        }`}
+                      >
                         {user.role}
                       </span>
                     </button>
@@ -173,15 +192,11 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Profile & Logout */}
           <div className="flex items-center space-x-2 pl-2 border-l border-slate-200">
-            <img
-              src={currentUser.avatarUrl}
-              alt={currentUser.name}
-              className="w-8 h-8 rounded-full object-cover border border-slate-200"
-            />
+            <div className="w-8 h-8 rounded-full bg-emerald-700 text-white text-xs font-bold flex items-center justify-center border border-emerald-200">
+              {getInitials(currentUser.name)}
+            </div>
             <div className="hidden lg:block text-left">
-              <div className="text-xs font-bold text-slate-900 leading-tight">
-                {currentUser.name}
-              </div>
+              <div className="text-xs font-bold text-slate-900 leading-tight">{currentUser.name}</div>
               <div className="text-[10px] text-slate-500">
                 {isStudent ? currentUser.studentDetails?.rollNo : currentUser.role}
               </div>
@@ -198,9 +213,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               </button>
             )}
           </div>
-
         </div>
-
       </div>
     </header>
   );

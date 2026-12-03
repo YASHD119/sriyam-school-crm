@@ -1,47 +1,87 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { LoginPage } from './components/LoginPage';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { LeadPipelineView } from './components/LeadPipelineView';
 import { CoursesView } from './components/CoursesView';
 import { SecureDocumentViewer } from './components/SecureDocumentViewer';
-import { 
-  INITIAL_USERS, 
-  MOCK_LEADS, 
-  MOCK_COURSES, 
-  MOCK_PROTECTED_DOCUMENTS, 
-  INITIAL_AUDIT_LOGS 
-} from './data/mockData';
-import { 
-  UserSession, 
-  Lead, 
-  Course, 
-  CourseMaterial, 
-  ProtectedDocument, 
-  PaymentStatus, 
+import {
+  INITIAL_LEADS,
+  INITIAL_COURSES,
+  INITIAL_PROTECTED_DOCUMENTS
+} from './data/initialData';
+import {
+  UserSession,
+  Lead,
+  Course,
+  CourseMaterial,
+  ProtectedDocument,
+  PaymentStatus,
   SecurityAuditLog,
   TabType
 } from './types';
+import { deletePdfBlob } from './utils/pdfStorage';
+
+const STORAGE_KEYS = {
+  LEADS: 'sriyam_crm_leads_v2',
+  COURSES: 'sriyam_crm_courses_v2',
+  DOCS: 'sriyam_crm_docs_v2'
+};
+
+function readStored<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
 
 export function App() {
-  const [currentUser, setCurrentUser] = useState<UserSession | null>(null); // Unauthenticated by default
+  const [currentUser, setCurrentUser] = useState<UserSession | null>(null);
   const [currentTab, setCurrentTab] = useState<TabType>('admissions');
-  
-  // App State: Strictly Admissions & Courses Safe
-  const [leads, setLeads] = useState<Lead[]>(MOCK_LEADS);
-  const [courses, setCourses] = useState<Course[]>(MOCK_COURSES);
-  const [documents, setDocuments] = useState<ProtectedDocument[]>(MOCK_PROTECTED_DOCUMENTS);
-  const [auditLogs, setAuditLogs] = useState<SecurityAuditLog[]>(INITIAL_AUDIT_LOGS);
 
-  // Active secure viewer modal
+  // App State: Zero hardcoded mock records; Courses initialized with the 3 uploaded PDFs
+  const [leads, setLeads] = useState<Lead[]>(() => readStored(STORAGE_KEYS.LEADS, INITIAL_LEADS));
+  const [courses, setCourses] = useState<Course[]>(() => readStored(STORAGE_KEYS.COURSES, INITIAL_COURSES));
+  const [documents, setDocuments] = useState<ProtectedDocument[]>(() =>
+    readStored(STORAGE_KEYS.DOCS, INITIAL_PROTECTED_DOCUMENTS)
+  );
+  const [auditLogs, setAuditLogs] = useState<SecurityAuditLog[]>([]);
+
   const [activeProtectedDoc, setActiveProtectedDoc] = useState<ProtectedDocument | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.LEADS, JSON.stringify(leads));
+    } catch {}
+  }, [leads]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.COURSES, JSON.stringify(courses));
+    } catch {}
+  }, [courses]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.DOCS, JSON.stringify(documents));
+    } catch {}
+  }, [documents]);
 
   const isStudent = currentUser?.role === 'STUDENT';
 
-  // Handle successful login
+  const logSecurityEvent = (eventData: Omit<SecurityAuditLog, 'id'>) => {
+    const newLog: SecurityAuditLog = {
+      ...eventData,
+      id: `log-${Date.now()}`
+    };
+    setAuditLogs(prev => [newLog, ...prev]);
+  };
+
   const handleLoginSuccess = (user: UserSession) => {
     setCurrentUser(user);
-    // Students only have access to Course Materials Safe
     setCurrentTab(user.role === 'STUDENT' ? 'courses' : 'admissions');
     logSecurityEvent({
       timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
@@ -54,14 +94,12 @@ export function App() {
     });
   };
 
-  // Handle logout
   const handleLogout = () => {
     setCurrentUser(null);
     setActiveProtectedDoc(null);
     setCurrentTab('admissions');
   };
 
-  // Handle switching users (e.g. from Admin to Student to verify safe lockdown & watermark behavior)
   const handleSwitchUser = (newUser: UserSession) => {
     setCurrentUser(newUser);
     if (newUser.role === 'STUDENT') {
@@ -74,20 +112,10 @@ export function App() {
       action: 'STUDENT_LOGIN',
       ipAddress: newUser.studentDetails?.ipAddress?.split(' ')[0] || '127.0.0.1',
       status: 'LOGGED',
-      details: `Switched session to ${newUser.role} (${newUser.name}). Read-only rules applied.`
+      details: `Switched session to ${newUser.role} (${newUser.name}).`
     });
   };
 
-  // Log security event
-  const logSecurityEvent = (eventData: Omit<SecurityAuditLog, 'id'>) => {
-    const newLog: SecurityAuditLog = {
-      ...eventData,
-      id: `log-${Date.now()}`
-    };
-    setAuditLogs(prev => [newLog, ...prev]);
-  };
-
-  // Add new lead / admission
   const handleAddLead = (newLeadData: Omit<Lead, 'id' | 'createdAt'>) => {
     const newLead: Lead = {
       ...newLeadData,
@@ -97,47 +125,42 @@ export function App() {
     setLeads(prev => [newLead, ...prev]);
   };
 
-  // Update lead stage
   const handleUpdateLeadStatus = (leadId: string, nextStatus: Lead['status']) => {
-    setLeads(prev => prev.map(l => {
-      if (l.id === leadId) {
-        return { ...l, status: nextStatus, lastContacted: 'Today' };
-      }
-      return l;
-    }));
+    setLeads(prev =>
+      prev.map(l => (l.id === leadId ? { ...l, status: nextStatus, lastContacted: 'Today' } : l))
+    );
   };
 
-  // Update lead payment status (PAID / UNPAID) and paidDate
   const handleUpdateLeadPayment = (
-    leadId: string, 
-    paymentStatus: PaymentStatus, 
-    paidDate?: string, 
+    leadId: string,
+    paymentStatus: PaymentStatus,
+    paidDate?: string,
     assignedCourseId?: string
   ) => {
-    setLeads(prev => prev.map(l => {
-      if (l.id === leadId) {
-        return {
-          ...l,
-          paymentStatus,
-          paidDate: paymentStatus === 'PAID' ? (paidDate || new Date().toISOString().split('T')[0]) : undefined,
-          assignedCourseId: assignedCourseId || l.assignedCourseId
-        };
-      }
-      return l;
-    }));
+    setLeads(prev =>
+      prev.map(l =>
+        l.id === leadId
+          ? {
+              ...l,
+              paymentStatus,
+              paidDate: paymentStatus === 'PAID' ? paidDate || new Date().toISOString().split('T')[0] : undefined,
+              assignedCourseId: assignedCourseId || l.assignedCourseId
+            }
+          : l
+      )
+    );
 
     logSecurityEvent({
       timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
       actorName: `${currentUser?.name || 'Admin'}`,
       actorRole: currentUser?.role || 'ADMIN',
       action: 'DOCUMENT_VIEWED',
-      ipAddress: '10.0.1.5',
+      ipAddress: '127.0.0.1',
       status: 'LOGGED',
-      details: `Updated admission payment status to ${paymentStatus} for candidate ID ${leadId}. 1-Month window ${paymentStatus === 'PAID' ? 'initiated' : 'revoked'}.`
+      details: `Updated admission payment status to ${paymentStatus} for ID ${leadId}.`
     });
   };
 
-  // Add new course (with initial encrypted PDF)
   const handleAddCourse = (newCourse: Course, docPayload?: ProtectedDocument) => {
     setCourses(prev => [newCourse, ...prev]);
     if (docPayload) {
@@ -145,64 +168,67 @@ export function App() {
     }
   };
 
-  // Delete course
   const handleDeleteCourse = (courseId: string) => {
+    const targetCourse = courses.find(c => c.id === courseId);
+    if (targetCourse) {
+      const docIds = new Set(targetCourse.materials.map(m => m.documentRefId).filter(Boolean));
+      targetCourse.materials.forEach(m => {
+        if (m.storageKey) deletePdfBlob(m.storageKey);
+      });
+      setDocuments(prev => prev.filter(d => !docIds.has(d.id)));
+    }
     setCourses(prev => prev.filter(c => c.id !== courseId));
     logSecurityEvent({
       timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
       actorName: currentUser?.name || 'Admin',
       actorRole: currentUser?.role || 'ADMIN',
       action: 'DOCUMENT_VIEWED',
-      ipAddress: '10.0.1.5',
+      ipAddress: '127.0.0.1',
       status: 'LOGGED',
-      details: `Course ${courseId} and associated materials deleted by Administrator.`
+      details: `Course ${courseId} deleted by Administrator.`
     });
   };
 
-  // Add encrypted material to course
   const handleAddMaterialToCourse = (courseId: string, material: CourseMaterial, docPayload?: ProtectedDocument) => {
-    setCourses(prev => prev.map(c => {
-      if (c.id === courseId) {
-        return {
-          ...c,
-          materials: [...(c.materials || []), material]
-        };
-      }
-      return c;
-    }));
+    setCourses(prev =>
+      prev.map(c =>
+        c.id === courseId
+          ? {
+              ...c,
+              materials: [...(c.materials || []), material]
+            }
+          : c
+      )
+    );
 
     if (docPayload) {
       setDocuments(prev => [docPayload, ...prev]);
     }
   };
 
-  // Open secure viewer
   const handleOpenDoc = (doc: ProtectedDocument) => {
     if (!currentUser) return;
-    setDocuments(prev => prev.map(d => d.id === doc.id ? { ...d, viewsCount: d.viewsCount + 1 } : d));
+    setDocuments(prev => prev.map(d => (d.id === doc.id ? { ...d, viewsCount: d.viewsCount + 1 } : d)));
     setActiveProtectedDoc(doc);
-    
+
     logSecurityEvent({
       timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
       actorName: `${currentUser.name} (${currentUser.studentDetails?.rollNo || currentUser.role})`,
       actorRole: currentUser.role,
       action: 'DOCUMENT_VIEWED',
       documentTitle: doc.title,
-      ipAddress: currentUser.studentDetails?.ipAddress?.split(' ')[0] || '115.112.44.82',
+      ipAddress: currentUser.studentDetails?.ipAddress?.split(' ')[0] || '127.0.0.1',
       status: 'LOGGED',
-      details: `Streaming encrypted document in read-only hardware canvas safe with forensic watermark.`
+      details: 'Streaming encrypted PDF in read-only canvas safe with forensic watermark.'
     });
   };
 
-  // If user is not authenticated, render LoginPage
   if (!currentUser) {
-    return <LoginPage onLoginSuccess={handleLoginSuccess} />;
+    return <LoginPage leads={leads} onLoginSuccess={handleLoginSuccess} />;
   }
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
-      
-      {/* Top Navigation Bar with Sriyam Logo, Live Switcher & Sign Out */}
       <Navbar
         currentUser={currentUser}
         currentTab={currentTab}
@@ -211,12 +237,10 @@ export function App() {
         onLogout={handleLogout}
         activeLeadsCount={leads.length}
         coursesCount={courses.length}
+        leads={leads}
       />
 
-      {/* Main Container */}
       <div className="max-w-7xl mx-auto w-full flex-1 flex">
-        
-        {/* Navigation Sidebar (Only Admissions & Courses) */}
         <Sidebar
           currentTab={currentTab}
           onSelectTab={setCurrentTab}
@@ -225,7 +249,6 @@ export function App() {
           coursesCount={courses.length}
         />
 
-        {/* Dynamic Content Viewport: Strictly Admissions and Courses */}
         <main className="flex-1 p-6 sm:p-8 overflow-y-auto">
           {currentTab === 'admissions' && !isStudent && (
             <LeadPipelineView
@@ -253,7 +276,6 @@ export function App() {
         </main>
       </div>
 
-      {/* Full-Screen Anti-Leak Secure DRM Document Viewer Modal */}
       {activeProtectedDoc && currentUser && (
         <SecureDocumentViewer
           document={activeProtectedDoc}

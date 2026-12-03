@@ -64,21 +64,26 @@ export function checkCourseAccess(paymentStatus: PaymentStatus, paidDate?: strin
 }
 
 /**
- * Finds matching admission record for a student by email or name.
+ * Finds matching admission record for a student strictly by email or name.
  */
 export function findStudentAdmission(leads: Lead[], studentEmail?: string, studentName?: string): Lead | undefined {
   if (!leads || leads.length === 0) return undefined;
-  
+
   if (studentEmail) {
-    const matchByEmail = leads.find(l => l.email.toLowerCase() === studentEmail.toLowerCase());
+    const normalizedEmail = studentEmail.trim().toLowerCase();
+    const matchByEmail = leads.find(
+      l => l.email && l.email.trim().toLowerCase() === normalizedEmail
+    );
     if (matchByEmail) return matchByEmail;
   }
-  
+
   if (studentName) {
-    const matchByName = leads.find(l => l.studentName.toLowerCase().includes(studentName.toLowerCase()));
+    const normalizedName = studentName.trim().toLowerCase();
+    const matchByName = leads.find(
+      l => l.studentName.trim().toLowerCase() === normalizedName
+    );
     if (matchByName) return matchByName;
   }
-  
-  // Default to first enrolled lead if student matches loosely
-  return leads.find(l => l.status === 'ENROLLED');
+
+  return undefined;
 }

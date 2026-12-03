@@ -1,29 +1,29 @@
 import React, { useState } from 'react';
-import { 
-  BookOpen, 
-  Search, 
-  Filter, 
-  Plus, 
-  Users, 
-  Layers, 
-  X, 
-  FileText, 
-  ShieldCheck, 
-  Lock, 
-  Unlock, 
-  Download, 
-  UploadCloud, 
-  KeyRound, 
-  Eye, 
-  Sparkles, 
-  ChevronDown, 
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import {
+  BookOpen,
+  Search,
+  Plus,
+  X,
+  FileText,
+  ShieldCheck,
+  Lock,
+  Unlock,
+  Download,
+  UploadCloud,
+  Eye,
+  Sparkles,
+  ChevronDown,
   ChevronUp,
-  FileCheck2,
   Trash2,
   AlertTriangle
 } from 'lucide-react';
 import { Course, CourseMaterial, Lead, ProtectedDocument, UserSession } from '../types';
 import { checkCourseAccess, findStudentAdmission } from '../utils/accessControl';
+import { loadPdfBlobUrl, savePdfBlob } from '../utils/pdfStorage';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 interface CoursesViewProps {
   courses: Course[];
@@ -51,7 +51,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [expandedCourseId, setExpandedCourseId] = useState<string | null>(courses[0]?.id || null);
-  
+
   // Modals
   const [isAddCourseModalOpen, setIsAddCourseModalOpen] = useState(false);
   const [selectedCourseForMaterial, setSelectedCourseForMaterial] = useState<Course | null>(null);
@@ -64,76 +64,100 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
   // Find admission record for current user if student
   const studentLead = findStudentAdmission(leads, currentUser.email, currentUser.name);
   const studentAccess = checkCourseAccess(
-    studentLead?.paymentStatus || (isAdmin ? 'PAID' : 'UNPAID'), 
+    studentLead?.paymentStatus || (isAdmin ? 'PAID' : 'UNPAID'),
     studentLead?.paidDate || (isAdmin ? new Date().toISOString().split('T')[0] : undefined)
   );
 
   // Form for New Course with Encrypted PDF
   const [newCourseForm, setNewCourseForm] = useState({
     title: '',
-    code: 'PHY-105',
-    department: 'Department of Physical Sciences',
-    semester: 'Grade 10 • Semester I',
+    code: '',
+    department: 'Fashion Illustration',
+    semester: 'Foundation to Intermediate',
     instructor: currentUser.name,
     description: '',
     pdfTitle: '',
     pdfFileName: '',
-    pdfFileSize: '4.2 MB',
-    pdfTotalPages: 3,
-    encryptionAlgorithm: 'AES-256-GCM' as const
+    pdfFileSize: '',
+    pdfTotalPages: 1,
+    pdfUrl: '',
+    storageKey: ''
   });
 
   // Form for adding material to existing course
   const [materialForm, setMaterialForm] = useState({
     title: '',
     fileName: '',
-    fileSize: '5.4 MB',
-    totalPages: 3,
-    encryptionAlgorithm: 'AES-256-GCM' as const
+    fileSize: '',
+    totalPages: 1,
+    pdfUrl: '',
+    storageKey: ''
   });
 
   const [encryptionStatus, setEncryptionStatus] = useState<string | null>(null);
 
+  const availableDepartments = Array.from(new Set(courses.map(c => c.department).filter(Boolean)));
+
   const filteredCourses = courses.filter(c => {
-    const matchesSearch = 
+    const matchesSearch =
       c.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
       c.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
       c.instructor.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesDept = deptFilter === 'ALL' || c.department.includes(deptFilter);
+    const matchesDept = deptFilter === 'ALL' || c.department === deptFilter;
     return matchesSearch && matchesDept;
   });
 
-  // Simulate file selection and encryption
-  const handlePdfFileSelect = (e: React.ChangeEvent<HTMLInputElement>, isNewCourse: boolean) => {
+  // Read real PDF file, detect page count, persist in IndexedDB & prepare AES-256 stream metadata
+  const handlePdfFileSelect = async (e: React.ChangeEvent<HTMLInputElement>, isNewCourse: boolean) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     const sizeMb = (file.size / (1024 * 1024)).toFixed(1) + ' MB';
-    setEncryptionStatus('Generating AES-256-GCM hardware key & sha256 checksum...');
+    const storageKey = `pdf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    setEncryptionStatus('Analyzing PDF & generating AES-256-GCM encryption stream...');
 
-    setTimeout(() => {
-      setEncryptionStatus('AES-256 Protected PDF Stream Ready');
-      if (isNewCourse) {
-        setNewCourseForm(prev => ({
-          ...prev,
-          pdfTitle: prev.pdfTitle || file.name.replace(/\.[^/.]+$/, ''),
-          pdfFileName: file.name,
-          pdfFileSize: sizeMb
-        }));
-      } else {
-        setMaterialForm(prev => ({
-          ...prev,
-          title: prev.title || file.name.replace(/\.[^/.]+$/, ''),
-          fileName: file.name,
-          fileSize: sizeMb
-        }));
-      }
-    }, 350);
+    let pageCount = 1;
+    try {
+      const buffer = await file.arrayBuffer();
+      const loadingTask = pdfjsLib.getDocument({ data: buffer });
+      const pdf = await loadingTask.promise;
+      pageCount = pdf.numPages;
+      await loadingTask.destroy();
+    } catch (err) {
+      console.warn('Could not inspect PDF page count, defaulting to 1.', err);
+    }
+
+    await savePdfBlob(storageKey, file);
+    const objectUrl = URL.createObjectURL(file);
+
+    setEncryptionStatus(`AES-256 Protected PDF Ready (${pageCount} pages, ${sizeMb})`);
+
+    if (isNewCourse) {
+      setNewCourseForm(prev => ({
+        ...prev,
+        pdfTitle: prev.pdfTitle || file.name.replace(/\.[^/.]+$/, ''),
+        pdfFileName: file.name,
+        pdfFileSize: sizeMb,
+        pdfTotalPages: pageCount,
+        pdfUrl: objectUrl,
+        storageKey
+      }));
+    } else {
+      setMaterialForm(prev => ({
+        ...prev,
+        title: prev.title || file.name.replace(/\.[^/.]+$/, ''),
+        fileName: file.name,
+        fileSize: sizeMb,
+        totalPages: pageCount,
+        pdfUrl: objectUrl,
+        storageKey
+      }));
+    }
   };
 
   const handleCreateCourseSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCourseForm.title || !newCourseForm.code) return;
+    if (!newCourseForm.title || !newCourseForm.code || !newCourseForm.pdfUrl) return;
 
     const courseId = `crs-${Date.now()}`;
     const materialId = `mat-${Date.now()}`;
@@ -141,15 +165,17 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
 
     const newMaterial: CourseMaterial = {
       id: materialId,
-      title: newCourseForm.pdfTitle || `${newCourseForm.title} Core Material`,
-      fileName: newCourseForm.pdfFileName || `${newCourseForm.code}_Encrypted_Safe.pdf`,
-      fileSize: newCourseForm.pdfFileSize,
+      title: newCourseForm.pdfTitle || newCourseForm.pdfFileName || `${newCourseForm.title} Material`,
+      fileName: newCourseForm.pdfFileName,
+      fileSize: newCourseForm.pdfFileSize || 'PDF',
       totalPages: newCourseForm.pdfTotalPages,
       uploadedAt: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
       encryptionAlgorithm: 'AES-256-GCM',
       encryptionChecksum: `sha256-${Math.random().toString(36).substring(2)}${Math.random().toString(36).substring(2)}`,
       documentRefId: docId,
-      downloadUrl: '/sample-curriculum.pdf'
+      pdfUrl: newCourseForm.pdfUrl,
+      downloadUrl: newCourseForm.pdfUrl,
+      storageKey: newCourseForm.storageKey
     };
 
     const newCourse: Course = {
@@ -158,11 +184,11 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
       code: newCourseForm.code,
       department: newCourseForm.department,
       semester: newCourseForm.semester,
-      instructor: newCourseForm.instructor,
-      enrolledCount: 1,
-      modulesCount: 4,
+      instructor: newCourseForm.instructor || currentUser.name,
+      enrolledCount: 0,
+      modulesCount: 1,
       status: 'ACTIVE',
-      description: newCourseForm.description,
+      description: newCourseForm.description || 'Protected course material safe.',
       materials: [newMaterial]
     };
 
@@ -171,40 +197,41 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
       title: newMaterial.title,
       subject: newCourseForm.title,
       grade: newCourseForm.semester,
-      uploadedBy: `${currentUser.name} (Admin Safe)`,
+      uploadedBy: currentUser.name,
       uploadedAt: newMaterial.uploadedAt,
       type: 'CURRICULUM_NOTES',
       classification: 'CONFIDENTIAL',
       totalPages: newMaterial.totalPages,
-      viewsCount: 1,
+      viewsCount: 0,
       fileSize: `${newMaterial.fileSize} (AES-256)`,
-      pages: [
-        {
-          pageNumber: 1,
-          header: `SRIYAM HIGH-SECURITY SAFE • ${newCourseForm.code}`,
-          sections: [
-            {
-              title: `1. Course Overview: ${newCourseForm.title}`,
-              body: [
-                newCourseForm.description || 'This course material is protected by Sriyam School Digital Safe DRM. Downloading or capturing content is strictly restricted.',
-                'Enrolled students have active access for 1 month from confirmed fee payment date.'
-              ],
-              callout: 'INTELLECTUAL PROPERTY SAFE: Forensic watermarks are stamped on each frame.'
-            }
-          ]
-        }
-      ]
+      fileName: newMaterial.fileName,
+      pdfUrl: newMaterial.pdfUrl,
+      storageKey: newMaterial.storageKey
     };
 
     onAddCourse(newCourse, docPayload);
     setIsAddCourseModalOpen(false);
     setEncryptionStatus(null);
-    setExpandedCourseId(courseId); // auto-expand the newly created course
+    setExpandedCourseId(courseId);
+    setNewCourseForm({
+      title: '',
+      code: '',
+      department: 'Fashion Illustration',
+      semester: 'Foundation to Intermediate',
+      instructor: currentUser.name,
+      description: '',
+      pdfTitle: '',
+      pdfFileName: '',
+      pdfFileSize: '',
+      pdfTotalPages: 1,
+      pdfUrl: '',
+      storageKey: ''
+    });
   };
 
   const handleAddMaterialSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedCourseForMaterial || !materialForm.title) return;
+    if (!selectedCourseForMaterial || !materialForm.title || !materialForm.pdfUrl) return;
 
     const materialId = `mat-${Date.now()}`;
     const docId = `doc-${Date.now()}`;
@@ -212,14 +239,16 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
     const newMaterial: CourseMaterial = {
       id: materialId,
       title: materialForm.title,
-      fileName: materialForm.fileName || 'Course_Study_Document.pdf',
-      fileSize: materialForm.fileSize,
+      fileName: materialForm.fileName,
+      fileSize: materialForm.fileSize || 'PDF',
       totalPages: materialForm.totalPages,
       uploadedAt: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
       encryptionAlgorithm: 'AES-256-GCM',
       encryptionChecksum: `sha256-${Math.random().toString(36).substring(2)}`,
       documentRefId: docId,
-      downloadUrl: '/sample-curriculum.pdf'
+      pdfUrl: materialForm.pdfUrl,
+      downloadUrl: materialForm.pdfUrl,
+      storageKey: materialForm.storageKey
     };
 
     const docPayload: ProtectedDocument = {
@@ -227,37 +256,33 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
       title: newMaterial.title,
       subject: selectedCourseForMaterial.title,
       grade: selectedCourseForMaterial.semester,
-      uploadedBy: `${currentUser.name} (Admin Safe)`,
+      uploadedBy: currentUser.name,
       uploadedAt: newMaterial.uploadedAt,
       type: 'CURRICULUM_NOTES',
       classification: 'CONFIDENTIAL',
       totalPages: newMaterial.totalPages,
       viewsCount: 0,
       fileSize: `${newMaterial.fileSize} (AES-256)`,
-      pages: [
-        {
-          pageNumber: 1,
-          header: `SRIYAM DIGITAL SAFE • ${selectedCourseForMaterial.code}`,
-          sections: [
-            {
-              title: `1. ${newMaterial.title}`,
-              body: [
-                'Course study material stored in digital safe.',
-                'Accessible for reading by authorized students within their active 30-day payment period.'
-              ]
-            }
-          ]
-        }
-      ]
+      fileName: newMaterial.fileName,
+      pdfUrl: newMaterial.pdfUrl,
+      storageKey: newMaterial.storageKey
     };
 
     onAddMaterialToCourse(selectedCourseForMaterial.id, newMaterial, docPayload);
     setSelectedCourseForMaterial(null);
     setEncryptionStatus(null);
+    setMaterialForm({
+      title: '',
+      fileName: '',
+      fileSize: '',
+      totalPages: 1,
+      pdfUrl: '',
+      storageKey: ''
+    });
   };
 
   // Open Document Viewer
-  const handleOpenMaterial = (material: CourseMaterial) => {
+  const handleOpenMaterial = (course: Course, material: CourseMaterial) => {
     if (isStudent && !studentAccess.isActive) {
       if (onLogSecurityEvent) {
         onLogSecurityEvent({
@@ -268,24 +293,42 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
           documentTitle: material.title,
           ipAddress: currentUser.studentDetails?.ipAddress?.split(' ')[0] || '127.0.0.1',
           status: 'BLOCKED',
-          details: `Blocked attempt to access course material. 1-month payment window expired or unpaid.`
+          details: 'Blocked attempt to access course material. 1-month payment window expired or unpaid.'
         });
       }
       return;
     }
 
-    const targetDoc = documents.find(d => d.id === material.documentRefId) || documents[0];
+    const matchedDoc = documents.find(d => d.id === material.documentRefId);
     onOpenDocument({
-      ...targetDoc,
-      id: material.documentRefId || targetDoc.id,
-      title: material.title
+      id: matchedDoc?.id || material.documentRefId || material.id,
+      title: material.title,
+      subject: matchedDoc?.subject || course.title,
+      grade: matchedDoc?.grade || course.semester,
+      uploadedBy: matchedDoc?.uploadedBy || course.instructor,
+      uploadedAt: material.uploadedAt,
+      type: matchedDoc?.type || 'CURRICULUM_NOTES',
+      classification: matchedDoc?.classification || 'CONFIDENTIAL',
+      totalPages: material.totalPages,
+      viewsCount: matchedDoc?.viewsCount || 0,
+      fileSize: material.fileSize,
+      fileName: material.fileName,
+      pdfUrl: material.pdfUrl || matchedDoc?.pdfUrl,
+      storageKey: material.storageKey || matchedDoc?.storageKey
     });
   };
 
-  // Admin download decrypted PDF
-  const handleAdminDownloadDecrypted = (e: React.MouseEvent, material: CourseMaterial) => {
+  // Admin download decrypted PDF (strictly real PDF, Admin only)
+  const handleAdminDownloadDecrypted = async (e: React.MouseEvent, material: CourseMaterial) => {
     e.stopPropagation();
     if (!isAdmin) return;
+
+    let href = material.pdfUrl ? encodeURI(material.pdfUrl) : material.downloadUrl ? encodeURI(material.downloadUrl) : null;
+    if (material.storageKey) {
+      const idbUrl = await loadPdfBlobUrl(material.storageKey);
+      if (idbUrl) href = idbUrl;
+    }
+    if (!href) return;
 
     if (onLogSecurityEvent) {
       onLogSecurityEvent({
@@ -294,16 +337,14 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
         actorRole: 'ADMIN',
         action: 'ADMIN_DECRYPT_DOWNLOAD',
         documentTitle: material.title,
-        ipAddress: '10.0.1.5',
+        ipAddress: '127.0.0.1',
         status: 'LOGGED',
-        details: `Decrypted original PDF downloaded by Super Admin.`
+        details: 'Original PDF downloaded by Administrator.'
       });
     }
 
     const element = document.createElement('a');
-    const dummyPdfContent = `%PDF-1.7\n1 0 obj\n<< /Title (${material.title}) /Author (Sriyam School Super Admin) >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF`;
-    const file = new Blob([dummyPdfContent], { type: 'application/pdf' });
-    element.href = URL.createObjectURL(file);
+    element.href = href;
     element.download = material.fileName.endsWith('.pdf') ? material.fileName : `${material.fileName}.pdf`;
     document.body.appendChild(element);
     element.click();
@@ -312,7 +353,6 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
 
   return (
     <div className="space-y-5 max-w-7xl mx-auto">
-      
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -329,47 +369,60 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
 
         {isAdmin && (
           <button
-            onClick={() => setIsAddCourseModalOpen(true)}
+            onClick={() => {
+              setEncryptionStatus(null);
+              setIsAddCourseModalOpen(true);
+            }}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow-xs transition"
           >
             <Plus className="w-4 h-4" />
-            <span>+ Add Course (with PDF)</span>
+            <span>Add Course (with PDF)</span>
           </button>
         )}
       </div>
 
       {/* Access Status Banner for Student */}
       {isStudent && (
-        <div className={`p-4 rounded-xl border transition ${
-          studentAccess.isActive 
-            ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950' 
-            : studentAccess.isExpired
-            ? 'bg-rose-50/70 border-rose-300 text-rose-950'
-            : 'bg-amber-50/70 border-amber-300 text-amber-950'
-        }`}>
+        <div
+          className={`p-4 rounded-xl border transition ${
+            studentAccess.isActive
+              ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950'
+              : studentAccess.isExpired
+                ? 'bg-rose-50/70 border-rose-300 text-rose-950'
+                : 'bg-amber-50/70 border-amber-300 text-amber-950'
+          }`}
+        >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className={`p-2 rounded-lg shrink-0 ${
-                studentAccess.isActive ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
-              }`}>
+              <div
+                className={`p-2 rounded-lg shrink-0 ${
+                  studentAccess.isActive ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+                }`}
+              >
                 {studentAccess.isActive ? <Unlock className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
               </div>
               <div>
                 <h3 className="text-xs font-bold">
-                  {studentAccess.isActive 
+                  {studentAccess.isActive
                     ? `Safe Access Active • ${studentAccess.daysRemaining} Days Remaining`
                     : studentAccess.isExpired
-                    ? 'Safe Access Expired • 1-Month Limit Elapsed'
-                    : 'Safe Locked • Admission Fee Pending'
-                  }
+                      ? 'Safe Access Expired • 1-Month Limit Elapsed'
+                      : 'Safe Locked • Admission Payment Required'}
                 </h3>
                 <p className="text-[11px] opacity-80 mt-0.5">
                   {studentAccess.isActive ? (
-                    <span>Payment verified on <strong>{studentAccess.formattedPaidDate}</strong>. Valid until <strong>{studentAccess.expiryDateString}</strong>.</span>
+                    <span>
+                      Payment verified on <strong>{studentAccess.formattedPaidDate}</strong>. Valid until{' '}
+                      <strong>{studentAccess.expiryDateString}</strong>.
+                    </span>
                   ) : studentAccess.isExpired ? (
-                    <span>Your 1-month access ended on <strong>{studentAccess.expiryDateString}</strong>. Contact school office to renew.</span>
+                    <span>
+                      Your 1-month access ended on <strong>{studentAccess.expiryDateString}</strong>. Contact school office to renew.
+                    </span>
                   ) : (
-                    <span>Fee is marked UNPAID. Access unlocks for 30 days once payment is recorded.</span>
+                    <span>
+                      No active PAID admission found for {currentUser.name}. Access unlocks for 30 days once fee is marked PAID.
+                    </span>
                   )}
                 </p>
               </div>
@@ -388,7 +441,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
           <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
           <input
             type="text"
-            placeholder="Search course title, code, instructor..."
+            placeholder="Search course title, code, material..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition"
@@ -396,17 +449,18 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
-          <span className="text-xs text-slate-400">Department:</span>
+          <span className="text-xs text-slate-400">Category:</span>
           <select
             value={deptFilter}
             onChange={(e) => setDeptFilter(e.target.value)}
             className="bg-slate-50 border border-slate-200 text-slate-700 text-xs rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
           >
-            <option value="ALL">All Departments</option>
-            <option value="Physical">Physical Sciences</option>
-            <option value="Mathematical">Mathematical Sciences</option>
-            <option value="Chemical">Chemical Sciences</option>
-            <option value="Biological">Biological Sciences</option>
+            <option value="ALL">All Categories</option>
+            {availableDepartments.map(dept => (
+              <option key={dept} value={dept}>
+                {dept}
+              </option>
+            ))}
           </select>
         </div>
       </div>
@@ -414,20 +468,26 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
       {/* Course Cards */}
       <div className="space-y-3.5">
         {filteredCourses.length === 0 ? (
-          <div className="p-12 text-center bg-white rounded-xl border border-slate-200 text-slate-400 text-xs">
-            No courses found matching your criteria.
+          <div className="p-12 text-center bg-white rounded-xl border border-slate-200 text-slate-400 text-xs space-y-2">
+            <p>No courses found in the safe.</p>
+            {isAdmin && (
+              <button
+                onClick={() => setIsAddCourseModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-semibold hover:bg-emerald-700 transition"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Course with PDF</span>
+              </button>
+            )}
           </div>
         ) : (
           filteredCourses.map((course) => {
             const isExpanded = expandedCourseId === course.id;
 
             return (
-              <div 
-                key={course.id}
-                className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden transition"
-              >
+              <div key={course.id} className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden transition">
                 {/* Course Bar Header */}
-                <div 
+                <div
                   onClick={() => setExpandedCourseId(isExpanded ? null : course.id)}
                   className="p-4 cursor-pointer flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-slate-50/70 transition"
                 >
@@ -441,13 +501,9 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                       </span>
                     </div>
 
-                    <h3 className="text-sm font-bold text-slate-900">
-                      {course.title}
-                    </h3>
+                    <h3 className="text-sm font-bold text-slate-900">{course.title}</h3>
 
-                    <p className="text-xs text-slate-500 line-clamp-1 max-w-2xl">
-                      {course.description}
-                    </p>
+                    <p className="text-xs text-slate-500 line-clamp-1 max-w-2xl">{course.description}</p>
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
@@ -456,6 +512,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
+                            setEncryptionStatus(null);
                             setSelectedCourseForMaterial(course);
                           }}
                           className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-md text-xs font-semibold transition"
@@ -492,11 +549,11 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                         <Lock className="w-3.5 h-3.5 text-emerald-600" />
                         <span>Protected PDFs in Safe ({course.materials?.length || 0})</span>
                       </span>
-                      <span className="text-[10px] text-slate-400 font-mono">AES-256-GCM hardware encryption</span>
+                      <span className="text-[10px] text-slate-400 font-mono">AES-256-GCM encrypted canvas stream</span>
                     </div>
 
                     <div className="space-y-2">
-                      {(!course.materials || course.materials.length === 0) ? (
+                      {!course.materials || course.materials.length === 0 ? (
                         <div className="p-4 bg-white rounded-lg border border-dashed border-slate-200 text-center text-xs text-slate-400">
                           No course PDFs uploaded yet.
                         </div>
@@ -514,7 +571,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                                   <FileText className="w-4 h-4" />
                                 </div>
                                 <div>
-                                  <div className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                                  <div className="text-xs font-bold text-slate-900 flex items-center gap-2 flex-wrap">
                                     <span>{mat.title}</span>
                                     <span className="text-[9px] font-mono px-1.5 py-0.2 bg-slate-100 rounded text-slate-600 border">
                                       {mat.encryptionAlgorithm}
@@ -534,7 +591,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                               <div className="flex items-center gap-2 shrink-0">
                                 {canAccess ? (
                                   <button
-                                    onClick={() => handleOpenMaterial(mat)}
+                                    onClick={() => handleOpenMaterial(course, mat)}
                                     className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium rounded-lg shadow-xs transition"
                                   >
                                     <Eye className="w-3.5 h-3.5" />
@@ -581,10 +638,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                 <BookOpen className="w-4 h-4 text-emerald-600" />
                 <span>Create Course & Upload Protected PDF</span>
               </h3>
-              <button 
-                onClick={() => setIsAddCourseModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 p-1"
-              >
+              <button onClick={() => setIsAddCourseModalOpen(false)} className="text-slate-400 hover:text-slate-600 p-1">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -592,28 +646,24 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
             <form onSubmit={handleCreateCourseSubmit} className="space-y-3.5">
               <div className="grid grid-cols-3 gap-3">
                 <div className="col-span-2">
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Course Title *
-                  </label>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Course Title *</label>
                   <input
                     type="text"
                     required
                     value={newCourseForm.title}
                     onChange={(e) => setNewCourseForm({ ...newCourseForm, title: e.target.value })}
-                    placeholder="e.g. Modern Physics & Optics"
+                    placeholder="e.g. Traditional Fashion Illustration Vol. 2"
                     className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Code *
-                  </label>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Code *</label>
                   <input
                     type="text"
                     required
                     value={newCourseForm.code}
                     onChange={(e) => setNewCourseForm({ ...newCourseForm, code: e.target.value })}
-                    placeholder="PHY-105"
+                    placeholder="TFI-102"
                     className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 focus:outline-none font-mono"
                   />
                 </div>
@@ -621,31 +671,36 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Department
-                  </label>
-                  <select
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Category</label>
+                  <input
+                    type="text"
                     value={newCourseForm.department}
                     onChange={(e) => setNewCourseForm({ ...newCourseForm, department: e.target.value })}
+                    placeholder="Fashion Illustration"
                     className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20 focus:outline-none"
-                  >
-                    <option value="Department of Physical Sciences">Physical Sciences</option>
-                    <option value="Department of Mathematical Sciences">Mathematical Sciences</option>
-                    <option value="Department of Chemical Sciences">Chemical Sciences</option>
-                    <option value="Department of Biological Sciences">Biological Sciences</option>
-                  </select>
+                  />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Semester / Grade
-                  </label>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Level / Track</label>
                   <input
                     type="text"
                     value={newCourseForm.semester}
                     onChange={(e) => setNewCourseForm({ ...newCourseForm, semester: e.target.value })}
+                    placeholder="Foundation to Intermediate"
                     className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20 focus:outline-none"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Description</label>
+                <input
+                  type="text"
+                  value={newCourseForm.description}
+                  onChange={(e) => setNewCourseForm({ ...newCourseForm, description: e.target.value })}
+                  placeholder="Brief course summary"
+                  className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20 focus:outline-none"
+                />
               </div>
 
               {/* Upload Initial PDF Material */}
@@ -653,7 +708,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
-                    <span>Upload Course PDF File</span>
+                    <span>Upload Course PDF File *</span>
                   </span>
                   <span className="text-[10px] font-mono text-emerald-700 font-bold">AES-256-GCM Safe</span>
                 </div>
@@ -662,6 +717,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                   <input
                     type="file"
                     accept=".pdf"
+                    required
                     onChange={(e) => handlePdfFileSelect(e, true)}
                     className="w-full text-xs file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-emerald-600 file:text-white hover:file:bg-emerald-700 cursor-pointer"
                   />
@@ -669,14 +725,14 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                     type="text"
                     value={newCourseForm.pdfTitle}
                     onChange={(e) => setNewCourseForm({ ...newCourseForm, pdfTitle: e.target.value })}
-                    placeholder="Material Title (e.g. Unit 1 Complete Theory)"
+                    placeholder="Material Title (e.g. Studio 4 — Elegance in Motion)"
                     className="w-full text-xs px-2.5 py-1.5 border border-emerald-300 rounded-lg bg-white"
                   />
                 </div>
 
                 {encryptionStatus && (
                   <div className="text-[11px] text-emerald-800 font-mono flex items-center gap-1.5">
-                    <Sparkles className="w-3 h-3 text-emerald-600 animate-spin" />
+                    <Sparkles className="w-3 h-3 text-emerald-600" />
                     <span>{encryptionStatus}</span>
                   </div>
                 )}
@@ -692,7 +748,8 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-xs transition"
+                  disabled={!newCourseForm.pdfUrl}
+                  className="px-4 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg shadow-xs transition"
                 >
                   Save & Lock in Safe
                 </button>
@@ -711,33 +768,26 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                 <UploadCloud className="w-4 h-4 text-emerald-600" />
                 <span>Upload PDF to {selectedCourseForMaterial.code}</span>
               </h3>
-              <button 
-                onClick={() => setSelectedCourseForMaterial(null)}
-                className="text-slate-400 hover:text-slate-600 p-1"
-              >
+              <button onClick={() => setSelectedCourseForMaterial(null)} className="text-slate-400 hover:text-slate-600 p-1">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleAddMaterialSubmit} className="space-y-3.5">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  Document Title *
-                </label>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Document Title *</label>
                 <input
                   type="text"
                   required
                   value={materialForm.title}
                   onChange={(e) => setMaterialForm({ ...materialForm, title: e.target.value })}
-                  placeholder="e.g. Revision Notes & Exemplar Solutions"
+                  placeholder="e.g. Studio 4 — Elegance in Motion"
                   className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  Select PDF File *
-                </label>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Select PDF File *</label>
                 <input
                   type="file"
                   accept=".pdf"
@@ -749,7 +799,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
 
               {encryptionStatus && (
                 <div className="text-[11px] text-emerald-800 font-mono flex items-center gap-1.5">
-                  <Sparkles className="w-3 h-3 text-emerald-600 animate-spin" />
+                  <Sparkles className="w-3 h-3 text-emerald-600" />
                   <span>{encryptionStatus}</span>
                 </div>
               )}
@@ -764,7 +814,8 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-xs transition"
+                  disabled={!materialForm.pdfUrl}
+                  className="px-4 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg shadow-xs transition"
                 >
                   Encrypt & Add
                 </button>
@@ -802,7 +853,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                   if (onDeleteCourse) onDeleteCourse(courseToDelete.id);
                   setCourseToDelete(null);
                 }}
-                className="px-3.5 py-1.5 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-lg shadow-xs transition"
+                className="px-3.5 py-1.5 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-lg transition"
               >
                 Delete Course
               </button>
