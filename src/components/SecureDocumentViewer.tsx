@@ -26,6 +26,219 @@ interface SecureDocumentViewerProps {
   onLogSecurityEvent?: (log: Omit<SecurityAuditLog, 'id'>) => void;
 }
 
+interface ScrollablePdfPageProps {
+  pageNumber: number;
+  pdfDoc: pdfjsLib.PDFDocumentProxy;
+  zoom: number;
+  defaultAspectRatio: number;
+  scrollRoot: HTMLElement | null;
+  watermarkText: string;
+  studentName: string;
+  rollNo: string;
+  userIp: string;
+  onRegisterRef: (pageNumber: number, el: HTMLDivElement | null) => void;
+}
+
+const ScrollablePdfPage: React.FC<ScrollablePdfPageProps> = ({
+  pageNumber,
+  pdfDoc,
+  zoom,
+  defaultAspectRatio,
+  scrollRoot,
+  watermarkText,
+  studentName,
+  rollNo,
+  userIp,
+  onRegisterRef
+}) => {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const renderTaskRef = useRef<pdfjsLib.RenderTask | null>(null);
+
+  const [shouldRender, setShouldRender] = useState(pageNumber <= 2);
+  const [isRendered, setIsRendered] = useState(false);
+  const [dimensions, setDimensions] = useState<{ width: number; height: number }>(() => {
+    const w = Math.floor(820 * zoom);
+    return { width: w, height: Math.floor(w * defaultAspectRatio) };
+  });
+
+  // Update placeholder dimensions smoothly when zoom changes before page renders
+  useEffect(() => {
+    const w = Math.floor(820 * zoom);
+    setDimensions(prev => {
+      const ratio = prev.width > 0 ? prev.height / prev.width : defaultAspectRatio;
+      return { width: w, height: Math.floor(w * ratio) };
+    });
+  }, [zoom, defaultAspectRatio]);
+
+  // Observe proximity to scroll viewport so pages render lazily and release when far away
+  useEffect(() => {
+    const el = wrapperRef.current;
+    if (!el || !scrollRoot) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) {
+          setShouldRender(entry.isIntersecting);
+        }
+      },
+      {
+        root: scrollRoot,
+        rootMargin: '1200px 0px'
+      }
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [scrollRoot]);
+
+  // Render PDF page onto protected canvas + bake forensic watermark
+  useEffect(() => {
+    if (!shouldRender) {
+      setIsRendered(false);
+      return;
+    }
+
+    let cancelled = false;
+
+    async function renderPage() {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+
+      if (renderTaskRef.current) {
+        try {
+          renderTaskRef.current.cancel();
+        } catch (_) {}
+        renderTaskRef.current = null;
+      }
+
+      try {
+        const page = await pdfDoc.getPage(pageNumber);
+        if (cancelled) return;
+
+        const unscaledViewport = page.getViewport({ scale: 1 });
+        const targetCssWidth = 820 * zoom;
+        const cssScale = targetCssWidth / unscaledViewport.width;
+        const dpr = Math.min(window.devicePixelRatio || 2, 2.5);
+
+        const renderViewport = page.getViewport({ scale: cssScale * dpr });
+        const cssViewport = page.getViewport({ scale: cssScale });
+
+        const cssW = Math.floor(cssViewport.width);
+        const cssH = Math.floor(cssViewport.height);
+        setDimensions({ width: cssW, height: cssH });
+
+        canvas.width = Math.floor(renderViewport.width);
+        canvas.height = Math.floor(renderViewport.height);
+        canvas.style.width = `${cssW}px`;
+        canvas.style.height = `${cssH}px`;
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        ctx.save();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.restore();
+
+        const task = page.render({
+          canvasContext: ctx,
+          viewport: renderViewport,
+          canvas
+        });
+        renderTaskRef.current = task;
+
+        await task.promise;
+        if (cancelled) return;
+
+        // Bake forensic dynamic watermark onto rendered PDF canvas pixels
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        ctx.rotate((-25 * Math.PI) / 180);
+        ctx.font = '600 12px "JetBrains Mono", monospace';
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
+
+        for (let wx = -cssW; wx < cssW * 2; wx += 360) {
+          for (let wy = -cssH; wy < cssH * 2; wy += 120) {
+            ctx.fillText(watermarkText, wx, wy);
+          }
+        }
+        ctx.restore();
+
+        setIsRendered(true);
+      } catch (err: any) {
+        if (err?.name !== 'RenderingCancelledException' && !cancelled) {
+          console.error(`Error rendering page ${pageNumber}:`, err);
+        }
+      }
+    }
+
+    renderPage();
+
+    return () => {
+      cancelled = true;
+      if (renderTaskRef.current) {
+        try {
+          renderTaskRef.current.cancel();
+        } catch (_) {}
+      }
+    };
+  }, [shouldRender, pdfDoc, pageNumber, zoom, watermarkText]);
+
+  const setRefs = useCallback(
+    (node: HTMLDivElement | null) => {
+      wrapperRef.current = node;
+      onRegisterRef(pageNumber, node);
+    },
+    [onRegisterRef, pageNumber]
+  );
+
+  return (
+    <div
+      ref={setRefs}
+      data-page-number={pageNumber}
+      style={{ width: `${dimensions.width}px`, minHeight: `${dimensions.height}px` }}
+      className="relative shadow-2xl rounded-sm overflow-hidden border border-slate-700 bg-white mx-auto shrink-0"
+    >
+      {shouldRender ? (
+        <canvas ref={canvasRef} className="block" />
+      ) : (
+        <div
+          style={{ width: `${dimensions.width}px`, height: `${dimensions.height}px` }}
+          className="flex items-center justify-center bg-slate-900/5 text-slate-400 text-xs font-mono"
+        >
+          Page {pageNumber}
+        </div>
+      )}
+
+      {shouldRender && !isRendered && (
+        <div className="absolute inset-0 flex items-center justify-center bg-white/80 text-slate-500 text-xs font-mono gap-2">
+          <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+          <span>Rendering page {pageNumber}...</span>
+        </div>
+      )}
+
+      {/* Page Number Tag */}
+      <div className="absolute bottom-2.5 right-3 px-2 py-0.5 rounded bg-slate-900/75 text-white text-[10px] font-mono pointer-events-none">
+        Page {pageNumber}
+      </div>
+
+      {/* Transparent SVG Deterrence Watermark */}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 pointer-events-none opacity-20 overflow-hidden flex flex-col justify-around rotate-[-25deg] select-none"
+      >
+        {Array.from({ length: 6 }).map((_, i) => (
+          <div key={i} className="whitespace-nowrap text-xs font-mono font-bold tracking-widest text-slate-950/80">
+            SRIYAM SCHOOL • {studentName.toUpperCase()} • {rollNo} • {userIp.split(' ')[0]} • PROTECTED MATERIAL
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
   document: doc,
   currentUser,
@@ -35,20 +248,19 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
   const [currentPage, setCurrentPage] = useState(1);
   const [numPages, setNumPages] = useState(doc.totalPages || 1);
   const [zoom, setZoom] = useState(1.0);
+  const [defaultAspectRatio, setDefaultAspectRatio] = useState(1.414);
   const [isShieldActive, setIsShieldActive] = useState(false);
   const [securityToast, setSecurityToast] = useState<{ message: string; type: 'warning' | 'alert' } | null>(null);
-  const [isWatermarkVisible] = useState(true);
 
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [resolvedPdfUrl, setResolvedPdfUrl] = useState<string | null>(doc.pdfUrl ? encodeURI(doc.pdfUrl) : null);
   const [loadProgress, setLoadProgress] = useState<number>(0);
   const [isLoadingPdf, setIsLoadingPdf] = useState<boolean>(true);
-  const [isRenderingPage, setIsRenderingPage] = useState<boolean>(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const [scrollRootEl, setScrollRootEl] = useState<HTMLDivElement | null>(null);
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const renderTaskRef = useRef<pdfjsLib.RenderTask | null>(null);
+  const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 
   const studentName = currentUser.name;
   const rollNo = currentUser.studentDetails?.rollNo || currentUser.role;
@@ -57,6 +269,27 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
     dateStyle: 'medium',
     timeStyle: 'medium'
   });
+  const watermarkText = `SRIYAM • ${studentName.toUpperCase()} • ${rollNo} • ${userIp.split(' ')[0]} • ${currentTimestamp}`;
+
+  const registerPageRef = useCallback((pageNumber: number, el: HTMLDivElement | null) => {
+    if (el) {
+      pageRefs.current.set(pageNumber, el);
+    } else {
+      pageRefs.current.delete(pageNumber);
+    }
+  }, []);
+
+  const scrollToPage = useCallback(
+    (targetPage: number) => {
+      const clamped = Math.max(1, Math.min(numPages, targetPage));
+      setCurrentPage(clamped);
+      const el = pageRefs.current.get(clamped);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    },
+    [numPages]
+  );
 
   const triggerToast = useCallback((message: string, type: 'warning' | 'alert' = 'warning') => {
     setSecurityToast({ message, type });
@@ -158,6 +391,14 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
           return;
         }
 
+        try {
+          const firstPage = await loadedPdf.getPage(1);
+          const vp = firstPage.getViewport({ scale: 1 });
+          if (vp.width > 0) {
+            setDefaultAspectRatio(vp.height / vp.width);
+          }
+        } catch (_) {}
+
         setPdfDoc(loadedPdf);
         setNumPages(loadedPdf.numPages);
         setIsLoadingPdf(false);
@@ -191,6 +432,34 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
       }
     };
   }, [pdfDoc]);
+
+  // Track which page is currently centered in the scroll viewport
+  const handleViewportScroll = useCallback(() => {
+    if (!scrollRootEl) return;
+    const containerTop = scrollRootEl.getBoundingClientRect().top;
+    const viewportMid = containerTop + scrollRootEl.clientHeight * 0.35;
+
+    let closestPage = currentPage;
+    let closestDist = Infinity;
+
+    pageRefs.current.forEach((el, pageNum) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.top <= viewportMid && rect.bottom >= viewportMid) {
+        closestPage = pageNum;
+        closestDist = 0;
+      } else {
+        const dist = Math.min(Math.abs(rect.top - viewportMid), Math.abs(rect.bottom - viewportMid));
+        if (dist < closestDist) {
+          closestDist = dist;
+          closestPage = pageNum;
+        }
+      }
+    });
+
+    if (closestPage !== currentPage) {
+      setCurrentPage(closestPage);
+    }
+  }, [scrollRootEl, currentPage]);
 
   // Window blur & visibility monitoring (Anti-screen capture & app switcher shield)
   useEffect(() => {
@@ -264,119 +533,18 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
         triggerToast('Developer Tools access is restricted in Secure Viewer.', 'alert');
         return false;
       }
-
-      if (e.key === 'ArrowRight') {
-        setCurrentPage(p => Math.min(numPages, p + 1));
-      } else if (e.key === 'ArrowLeft') {
-        setCurrentPage(p => Math.max(1, p - 1));
-      }
     };
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => {
       window.removeEventListener('keydown', handleKeyDown, true);
     };
-  }, [triggerToast, recordEvent, numPages]);
-
-  // Render active PDF page onto HTML5 Canvas + bake dynamic forensic watermark
-  useEffect(() => {
-    let cancelled = false;
-
-    async function renderPage() {
-      const canvas = canvasRef.current;
-      if (!canvas || !pdfDoc) return;
-
-      if (renderTaskRef.current) {
-        try {
-          renderTaskRef.current.cancel();
-        } catch (_) {}
-        renderTaskRef.current = null;
-      }
-
-      setIsRenderingPage(true);
-
-      try {
-        const page = await pdfDoc.getPage(currentPage);
-        if (cancelled) return;
-
-        // Fit width comfortably (~820px at 100% zoom) with HiDPI sharpness
-        const unscaledViewport = page.getViewport({ scale: 1 });
-        const targetCssWidth = 820 * zoom;
-        const cssScale = targetCssWidth / unscaledViewport.width;
-        const dpr = Math.min(window.devicePixelRatio || 2, 2.5);
-
-        const renderViewport = page.getViewport({ scale: cssScale * dpr });
-        const cssViewport = page.getViewport({ scale: cssScale });
-
-        canvas.width = Math.floor(renderViewport.width);
-        canvas.height = Math.floor(renderViewport.height);
-        canvas.style.width = `${Math.floor(cssViewport.width)}px`;
-        canvas.style.height = `${Math.floor(cssViewport.height)}px`;
-
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-
-        ctx.save();
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.restore();
-
-        const task = page.render({
-          canvasContext: ctx,
-          viewport: renderViewport,
-          canvas
-        });
-        renderTaskRef.current = task;
-
-        await task.promise;
-        if (cancelled) return;
-
-        // Bake forensic dynamic watermark onto rendered PDF canvas pixels
-        if (isWatermarkVisible) {
-          ctx.save();
-          ctx.scale(dpr, dpr);
-          ctx.rotate((-25 * Math.PI) / 180);
-
-          const watermarkText = `SRIYAM • ${studentName.toUpperCase()} • ${rollNo} • ${userIp.split(' ')[0]} • ${currentTimestamp}`;
-          ctx.font = '600 12px "JetBrains Mono", monospace';
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
-
-          const w = cssViewport.width;
-          const h = cssViewport.height;
-          for (let wx = -w; wx < w * 2; wx += 360) {
-            for (let wy = -h; wy < h * 2; wy += 120) {
-              ctx.fillText(watermarkText, wx, wy);
-            }
-          }
-          ctx.restore();
-        }
-      } catch (err: any) {
-        if (err?.name !== 'RenderingCancelledException' && !cancelled) {
-          console.error('Error rendering PDF page:', err);
-        }
-      } finally {
-        if (!cancelled) {
-          setIsRenderingPage(false);
-        }
-      }
-    }
-
-    renderPage();
-
-    return () => {
-      cancelled = true;
-      if (renderTaskRef.current) {
-        try {
-          renderTaskRef.current.cancel();
-        } catch (_) {}
-      }
-    };
-  }, [pdfDoc, currentPage, zoom, isWatermarkVisible, studentName, rollNo, userIp, currentTimestamp]);
+  }, [triggerToast, recordEvent]);
 
   const handlePageJump = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = parseInt(e.target.value, 10);
     if (!Number.isNaN(val)) {
-      setCurrentPage(Math.max(1, Math.min(numPages, val)));
+      scrollToPage(val);
     }
   };
 
@@ -411,7 +579,7 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
               <span>•</span>
               <span>{doc.fileName || 'Protected PDF'}</span>
               <span>•</span>
-              <span className="text-emerald-400 font-mono">Stream: Encrypted Canvas</span>
+              <span className="text-emerald-400 font-mono">Scrollable Encrypted Stream</span>
             </p>
           </div>
         </div>
@@ -447,19 +615,18 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
             </button>
           </div>
 
-          {/* Page navigation */}
+          {/* Page Indicator & Quick Jump */}
           <div className="flex items-center bg-slate-800 rounded-xl border border-slate-700 p-1">
             <button
               disabled={currentPage <= 1 || isLoadingPdf}
-              onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-              className="px-2.5 py-1.5 hover:bg-slate-700 disabled:opacity-40 rounded-lg text-slate-200 hover:text-white transition flex items-center gap-1 text-xs font-bold cursor-pointer"
-              title="Previous Page"
+              onClick={() => scrollToPage(currentPage - 1)}
+              className="px-2 py-1.5 hover:bg-slate-700 disabled:opacity-40 rounded-lg text-slate-200 hover:text-white transition flex items-center text-xs font-bold cursor-pointer"
+              title="Jump to Previous Page"
               aria-label="Previous Page"
             >
               <ChevronLeft className="w-4 h-4" />
-              <span className="hidden sm:inline">Prev</span>
             </button>
-            <div className="flex items-center gap-1.5 px-2.5 text-xs font-bold text-white">
+            <div className="flex items-center gap-1.5 px-2 text-xs font-bold text-white">
               <span>Page</span>
               <input
                 type="number"
@@ -474,12 +641,11 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
             </div>
             <button
               disabled={currentPage >= numPages || isLoadingPdf}
-              onClick={() => setCurrentPage(p => Math.min(numPages, p + 1))}
-              className="px-2.5 py-1.5 hover:bg-slate-700 disabled:opacity-40 rounded-lg text-slate-200 hover:text-white transition flex items-center gap-1 text-xs font-bold cursor-pointer"
-              title="Next Page"
+              onClick={() => scrollToPage(currentPage + 1)}
+              className="px-2 py-1.5 hover:bg-slate-700 disabled:opacity-40 rounded-lg text-slate-200 hover:text-white transition flex items-center text-xs font-bold cursor-pointer"
+              title="Jump to Next Page"
               aria-label="Next Page"
             >
-              <span className="hidden sm:inline">Next</span>
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
@@ -530,13 +696,17 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
         </div>
       )}
 
-      {/* Viewer Main Viewport */}
-      <div className="flex-1 overflow-auto p-6 flex justify-center items-start bg-slate-950 relative">
+      {/* Scrollable Main Viewport */}
+      <div
+        ref={setScrollRootEl}
+        onScroll={handleViewportScroll}
+        className="flex-1 overflow-y-auto overflow-x-auto p-6 bg-slate-950 relative"
+      >
         {/* Anti-Screen Capture Shield */}
         {isShieldActive && (
           <div
             onClick={() => setIsShieldActive(false)}
-            className="absolute inset-0 z-40 bg-slate-950/95 backdrop-blur-xl flex flex-col items-center justify-center p-6 text-center cursor-pointer"
+            className="fixed inset-0 z-40 bg-slate-950/95 backdrop-blur-xl flex flex-col items-center justify-center p-6 text-center cursor-pointer"
           >
             <div className="max-w-md p-8 bg-slate-900/90 rounded-2xl border border-red-500/30 shadow-2xl flex flex-col items-center">
               <div className="w-16 h-16 rounded-full bg-red-950/80 border border-red-500/40 flex items-center justify-center mb-4 text-red-400">
@@ -554,52 +724,51 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
         )}
 
         {isLoadingPdf ? (
-          <div className="my-auto flex flex-col items-center justify-center p-10 bg-slate-900/80 border border-slate-800 rounded-2xl max-w-sm w-full text-center space-y-4">
-            <Loader2 className="w-9 h-9 text-emerald-400 animate-spin" />
-            <div>
-              <h3 className="text-sm font-bold text-white">Decrypting & Streaming PDF</h3>
-              <p className="text-xs text-slate-400 mt-1">{doc.fileName || doc.title}</p>
+          <div className="min-h-full flex items-center justify-center">
+            <div className="flex flex-col items-center justify-center p-10 bg-slate-900/80 border border-slate-800 rounded-2xl max-w-sm w-full text-center space-y-4">
+              <Loader2 className="w-9 h-9 text-emerald-400 animate-spin" />
+              <div>
+                <h3 className="text-sm font-bold text-white">Decrypting & Streaming PDF</h3>
+                <p className="text-xs text-slate-400 mt-1">{doc.fileName || doc.title}</p>
+              </div>
+              <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+                <div
+                  className="bg-emerald-500 h-full transition-all duration-200"
+                  style={{ width: `${Math.max(8, loadProgress)}%` }}
+                />
+              </div>
+              <span className="text-[11px] font-mono text-emerald-400">
+                {loadProgress > 0 ? `${loadProgress}% loaded` : 'Establishing secure safe stream...'}
+              </span>
             </div>
-            <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
-              <div
-                className="bg-emerald-500 h-full transition-all duration-200"
-                style={{ width: `${Math.max(8, loadProgress)}%` }}
-              />
-            </div>
-            <span className="text-[11px] font-mono text-emerald-400">
-              {loadProgress > 0 ? `${loadProgress}% loaded` : 'Establishing secure safe stream...'}
-            </span>
           </div>
         ) : pdfError ? (
-          <div className="my-auto max-w-md p-8 bg-slate-900 border border-rose-500/30 rounded-2xl text-center space-y-3">
-            <AlertTriangle className="w-10 h-10 text-rose-400 mx-auto" />
-            <h3 className="text-sm font-bold text-white">Unable to Load Document</h3>
-            <p className="text-xs text-slate-400">{pdfError}</p>
-          </div>
-        ) : (
-          <div className="relative shadow-2xl rounded-sm overflow-hidden border border-slate-700 bg-white">
-            <canvas ref={canvasRef} className="block" />
-
-            {isRenderingPage && (
-              <div className="absolute top-3 right-3 px-2.5 py-1 rounded-md bg-slate-900/80 text-emerald-300 text-[11px] font-mono flex items-center gap-1.5">
-                <Loader2 className="w-3 h-3 animate-spin" />
-                <span>Rendering page {currentPage}...</span>
-              </div>
-            )}
-
-            {/* Additional Top Layer Transparent Watermark */}
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 pointer-events-none opacity-20 overflow-hidden flex flex-col justify-around rotate-[-25deg] select-none"
-            >
-              {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="whitespace-nowrap text-xs font-mono font-bold tracking-widest text-slate-950/80">
-                  SRIYAM SCHOOL • {studentName.toUpperCase()} • {rollNo} • {userIp.split(' ')[0]} • PROTECTED MATERIAL
-                </div>
-              ))}
+          <div className="min-h-full flex items-center justify-center">
+            <div className="max-w-md p-8 bg-slate-900 border border-rose-500/30 rounded-2xl text-center space-y-3">
+              <AlertTriangle className="w-10 h-10 text-rose-400 mx-auto" />
+              <h3 className="text-sm font-bold text-white">Unable to Load Document</h3>
+              <p className="text-xs text-slate-400">{pdfError}</p>
             </div>
           </div>
-        )}
+        ) : pdfDoc ? (
+          <div className="flex flex-col items-center gap-6 pb-8">
+            {Array.from({ length: numPages }, (_, idx) => idx + 1).map((pageNum) => (
+              <ScrollablePdfPage
+                key={`${doc.id}-page-${pageNum}`}
+                pageNumber={pageNum}
+                pdfDoc={pdfDoc}
+                zoom={zoom}
+                defaultAspectRatio={defaultAspectRatio}
+                scrollRoot={scrollRootEl}
+                watermarkText={watermarkText}
+                studentName={studentName}
+                rollNo={rollNo}
+                userIp={userIp}
+                onRegisterRef={registerPageRef}
+              />
+            ))}
+          </div>
+        ) : null}
       </div>
 
       {/* Bottom Status / Protection Notice */}
@@ -620,7 +789,7 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
           </span>
           <span className="hidden sm:inline text-slate-600">|</span>
           <span className="hidden sm:inline">
-            Screen Capture Shield: <strong className="text-emerald-400 font-mono">ENGAGED</strong>
+            Scroll Down to Read • <strong className="text-emerald-400 font-mono">{numPages} PAGES</strong>
           </span>
         </div>
 
