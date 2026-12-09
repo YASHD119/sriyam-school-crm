@@ -199,20 +199,7 @@ if ($action === 'login' && $method === 'POST') {
     $username = strtolower(trim((string) ($body['username'] ?? '')));
     $password = trim((string) ($body['password'] ?? ''));
 
-    // Built-in institutional accounts
-    if ($username === 'admin' && $password === 'admin123') {
-        $user = ['id' => 'user-admin', 'name' => 'Sriyam Administrator', 'email' => 'admin@sriyamschool.com', 'role' => 'ADMIN'];
-        logAudit($pdo, ['actorName' => $user['name'], 'actorRole' => 'ADMIN', 'action' => 'STUDENT_LOGIN', 'details' => 'Admin logged in']);
-        respond(['ok' => true, 'user' => $user]);
-    }
-
-    if (($username === 'teacher' || $username === 'faculty') && ($password === 'teacher123' || $password === 'admin123')) {
-        $user = ['id' => 'user-teacher', 'name' => 'Sriyam Faculty', 'email' => 'faculty@sriyamschool.com', 'role' => 'TEACHER'];
-        logAudit($pdo, ['actorName' => $user['name'], 'actorRole' => 'TEACHER', 'action' => 'STUDENT_LOGIN', 'details' => 'Faculty logged in']);
-        respond(['ok' => true, 'user' => $user]);
-    }
-
-    // Registered approved users
+    // Authenticate strictly against registered_users table in MariaDB
     $uStmt = $pdo->prepare('SELECT * FROM registered_users WHERE LOWER(TRIM(email)) = ? OR LOWER(TRIM(name)) = ? LIMIT 1');
     $uStmt->execute([$username, $username]);
     $reg = $uStmt->fetch();
@@ -232,50 +219,13 @@ if ($action === 'login' && $method === 'POST') {
             if ($reg['role'] === 'STUDENT') {
                 $user['studentDetails'] = [
                     'rollNo' => strtoupper(substr($reg['id'], 0, 12)),
-                    'grade' => 'Registered Student',
+                    'grade' => 'Student',
                     'ipAddress' => $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'
                 ];
             }
-            logAudit($pdo, ['actorName' => $user['name'], 'actorRole' => $user['role'], 'action' => 'STUDENT_LOGIN', 'details' => 'Approved user logged in']);
+            logAudit($pdo, ['actorName' => $user['name'], 'actorRole' => $user['role'], 'action' => 'STUDENT_LOGIN', 'details' => 'User authenticated via database']);
             respond(['ok' => true, 'user' => $user]);
         }
-    }
-
-    // Admitted leads login
-    $lStmt = $pdo->prepare('SELECT * FROM leads WHERE LOWER(TRIM(email)) = ? OR LOWER(TRIM(student_name)) = ? LIMIT 1');
-    $lStmt->execute([$username, $username]);
-    $lead = $lStmt->fetch();
-
-    if ($lead && ($password === 'student123' || $password === 'admin123')) {
-        $user = [
-            'id' => 'lead-user-' . $lead['id'],
-            'name' => $lead['student_name'],
-            'email' => $lead['email'] ?: strtolower(str_replace(' ', '.', $lead['student_name'])) . '@student.sriyam',
-            'role' => 'STUDENT',
-            'studentDetails' => [
-                'rollNo' => strtoupper($lead['id']),
-                'grade' => $lead['grade_applying'],
-                'ipAddress' => $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'
-            ]
-        ];
-        logAudit($pdo, ['actorName' => $user['name'], 'actorRole' => 'STUDENT', 'action' => 'STUDENT_LOGIN', 'details' => 'Student logged in via admission record']);
-        respond(['ok' => true, 'user' => $user]);
-    }
-
-    if ($username === 'student' && ($password === 'student123' || $password === 'admin123')) {
-        $user = [
-            'id' => 'user-student',
-            'name' => 'Student Account',
-            'email' => 'student@sriyamschool.com',
-            'role' => 'STUDENT',
-            'studentDetails' => [
-                'rollNo' => 'SRI-STUDENT',
-                'grade' => 'Traditional Fashion Illustration',
-                'ipAddress' => $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'
-            ]
-        ];
-        logAudit($pdo, ['actorName' => $user['name'], 'actorRole' => 'STUDENT', 'action' => 'STUDENT_LOGIN', 'details' => 'Student account logged in']);
-        respond(['ok' => true, 'user' => $user]);
     }
 
     // Check pending / rejected signup requests
@@ -425,7 +375,7 @@ if ($action === 'signup_approve' && $method === 'POST') {
                     $req['name'],
                     $req['email'],
                     $req['phone'] ?: 'Not provided',
-                    $firstCourse['semester'] ?? 'Foundation to Intermediate',
+                    $firstCourse['semester'] ?? '',
                     $createdAt,
                     'Approved from ' . ($req['auth_provider'] === 'GOOGLE' ? 'Google' : 'Manual') . ' Sign-Up. Mark PAID to start 1-month timer.',
                     $firstCourse['id'] ?? ''
@@ -577,8 +527,8 @@ if ($action === 'course_create' && $method === 'POST') {
 
     $title = trim((string) ($_POST['title'] ?? 'Untitled Course'));
     $code = trim((string) ($_POST['code'] ?? 'CRS-NEW'));
-    $department = trim((string) ($_POST['department'] ?? 'Fashion Illustration'));
-    $semester = trim((string) ($_POST['semester'] ?? 'Foundation to Intermediate'));
+    $department = trim((string) ($_POST['department'] ?? ''));
+    $semester = trim((string) ($_POST['semester'] ?? ''));
     $instructor = trim((string) ($_POST['instructor'] ?? 'Sriyam School'));
     $description = trim((string) ($_POST['description'] ?? 'Protected course material safe.'));
     $pdfTitle = trim((string) ($_POST['pdfTitle'] ?? $origName));

@@ -15,7 +15,6 @@ import {
   Loader2
 } from 'lucide-react';
 import { ProtectedDocument, UserSession, SecurityAuditLog } from '../types';
-import { loadPdfBlobUrl } from '../utils/pdfStorage';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -323,11 +322,7 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
       return;
     }
 
-    let downloadHref = resolvedPdfUrl;
-    if (!downloadHref && doc.storageKey) {
-      downloadHref = await loadPdfBlobUrl(doc.storageKey);
-    }
-
+    const downloadHref = resolvedPdfUrl;
     if (!downloadHref) {
       triggerToast('PDF file stream is unavailable for download.', 'alert');
       return;
@@ -343,11 +338,10 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
     triggerToast('Admin PDF download initiated.', 'warning');
   };
 
-  // Resolve PDF URL (static path or IndexedDB stored blob) & load PDFDocumentProxy
+  // Resolve PDF URL & load PDFDocumentProxy
   useEffect(() => {
     let cancelled = false;
     let activeLoadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
-    let createdObjectUrl: string | null = null;
 
     async function initPdf() {
       setIsLoadingPdf(true);
@@ -356,15 +350,7 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
       setCurrentPage(1);
 
       try {
-        let sourceUrl = doc.pdfUrl ? encodeURI(doc.pdfUrl) : null;
-
-        if (doc.storageKey) {
-          const idbUrl = await loadPdfBlobUrl(doc.storageKey);
-          if (idbUrl) {
-            sourceUrl = idbUrl;
-            createdObjectUrl = idbUrl;
-          }
-        }
+        const sourceUrl = doc.pdfUrl ? encodeURI(doc.pdfUrl) : null;
 
         if (!sourceUrl) {
           throw new Error('No PDF source found for this material.');
@@ -418,11 +404,8 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
       if (activeLoadingTask) {
         activeLoadingTask.destroy().catch(() => {});
       }
-      if (createdObjectUrl) {
-        URL.revokeObjectURL(createdObjectUrl);
-      }
     };
-  }, [doc.id, doc.pdfUrl, doc.storageKey]);
+  }, [doc.id, doc.pdfUrl]);
 
   // Cleanup rendered resources on document swap or unmount
   useEffect(() => {

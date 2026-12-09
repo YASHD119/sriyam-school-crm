@@ -22,7 +22,6 @@ import {
 } from 'lucide-react';
 import { Course, CourseMaterial, Lead, ProtectedDocument, UserSession } from '../types';
 import { checkCourseAccess, findStudentAdmission } from '../utils/accessControl';
-import { loadPdfBlobUrl, savePdfBlob } from '../utils/pdfStorage';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -100,8 +99,8 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
   const [newCourseForm, setNewCourseForm] = useState({
     title: '',
     code: '',
-    department: 'Fashion Illustration',
-    semester: 'Foundation to Intermediate',
+    department: '',
+    semester: '',
     instructor: currentUser.name,
     description: '',
     pdfTitle: '',
@@ -200,8 +199,8 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
       setNewCourseForm({
         title: '',
         code: '',
-        department: 'Fashion Illustration',
-        semester: 'Foundation to Intermediate',
+        department: '',
+        semester: '',
         instructor: currentUser.name,
         description: '',
         pdfTitle: '',
@@ -284,15 +283,11 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
   };
 
   // Admin-only download handler (explicitly blocks Faculty & Students)
-  const handleAdminDownloadDecrypted = async (e: React.MouseEvent, material: CourseMaterial) => {
+  const handleAdminDownloadDecrypted = (e: React.MouseEvent, material: CourseMaterial) => {
     e.stopPropagation();
     if (!isAdmin) return;
 
-    let href = material.pdfUrl ? encodeURI(material.pdfUrl) : material.downloadUrl ? encodeURI(material.downloadUrl) : null;
-    if (material.storageKey) {
-      const idbUrl = await loadPdfBlobUrl(material.storageKey);
-      if (idbUrl) href = idbUrl;
-    }
+    const href = material.pdfUrl ? encodeURI(material.pdfUrl) : material.downloadUrl ? encodeURI(material.downloadUrl) : null;
     if (!href) return;
 
     if (onLogSecurityEvent) {
@@ -702,7 +697,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                     required
                     value={newCourseForm.title}
                     onChange={(e) => setNewCourseForm({ ...newCourseForm, title: e.target.value })}
-                    placeholder="e.g. Traditional Fashion Illustration Vol. 2"
+                    placeholder="Enter course title"
                     className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 focus:outline-none"
                   />
                 </div>
@@ -713,7 +708,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                     required
                     value={newCourseForm.code}
                     onChange={(e) => setNewCourseForm({ ...newCourseForm, code: e.target.value })}
-                    placeholder="TFI-102"
+                    placeholder="Course code"
                     className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 focus:outline-none font-mono"
                   />
                 </div>
@@ -726,7 +721,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                     type="text"
                     value={newCourseForm.department}
                     onChange={(e) => setNewCourseForm({ ...newCourseForm, department: e.target.value })}
-                    placeholder="Fashion Illustration"
+                    placeholder="Enter category"
                     className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20 focus:outline-none"
                   />
                 </div>
@@ -736,7 +731,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                     type="text"
                     value={newCourseForm.semester}
                     onChange={(e) => setNewCourseForm({ ...newCourseForm, semester: e.target.value })}
-                    placeholder="Foundation to Intermediate"
+                    placeholder="Enter batch / level"
                     className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20 focus:outline-none"
                   />
                 </div>

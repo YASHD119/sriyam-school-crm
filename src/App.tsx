@@ -16,11 +16,6 @@ import { LeadPipelineView } from './components/LeadPipelineView';
 import { CoursesView } from './components/CoursesView';
 import { SecureDocumentViewer } from './components/SecureDocumentViewer';
 import {
-  INITIAL_LEADS,
-  INITIAL_COURSES,
-  INITIAL_PROTECTED_DOCUMENTS
-} from './data/initialData';
-import {
   UserSession,
   Lead,
   Course,
@@ -58,16 +53,19 @@ export function App() {
       return null;
     }
   });
+  const [adminSession, setAdminSession] = useState<UserSession | null>(null);
   const [currentTab, setCurrentTab] = useState<TabType>(() =>
     currentUser?.role === 'STUDENT' ? 'courses' : 'admissions'
   );
 
-  const [leads, setLeads] = useState<Lead[]>(INITIAL_LEADS);
-  const [courses, setCourses] = useState<Course[]>(INITIAL_COURSES);
-  const [documents, setDocuments] = useState<ProtectedDocument[]>(INITIAL_PROTECTED_DOCUMENTS);
+  // Live database state (no hardcoded data)
+  const [leads, setLeads] = useState<Lead[]>([]);
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [documents, setDocuments] = useState<ProtectedDocument[]>([]);
   const [signupRequests, setSignupRequests] = useState<SignupRequest[]>([]);
   const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>([]);
   const [activeProtectedDoc, setActiveProtectedDoc] = useState<ProtectedDocument | null>(null);
+  const [isLoadingDb, setIsLoadingDb] = useState<boolean>(true);
 
   // Admin Account Approval Popup state
   const [selectedApprovalRole, setSelectedApprovalRole] = useState<'STUDENT' | 'TEACHER'>('STUDENT');
@@ -87,16 +85,16 @@ export function App() {
       const state = await fetchBootstrapState();
       applyBootstrap(state);
     } catch (err) {
-      console.warn('Database sync skipped:', err);
+      console.warn('Database sync failed:', err);
+    } finally {
+      setIsLoadingDb(false);
     }
   }, [applyBootstrap]);
 
-  // Initial load from MariaDB
   useEffect(() => {
     refreshFromServer();
   }, [refreshFromServer]);
 
-  // Poll for live updates (e.g. new user sign-ups from other devices) when Admin is signed in
   useEffect(() => {
     if (!currentUser || currentUser.role !== 'ADMIN') return;
     const timer = setInterval(() => {
@@ -105,7 +103,6 @@ export function App() {
     return () => clearInterval(timer);
   }, [currentUser, refreshFromServer]);
 
-  // Persist current session tab reload safely
   useEffect(() => {
     try {
       if (currentUser) {
@@ -126,6 +123,7 @@ export function App() {
   };
 
   const handleLoginSuccess = (user: UserSession) => {
+    setAdminSession(null);
     setCurrentUser(user);
     setCurrentTab(user.role === 'STUDENT' ? 'courses' : 'admissions');
     setIsApprovalPopupDismissed(false);
@@ -133,28 +131,26 @@ export function App() {
   };
 
   const handleLogout = () => {
+    setAdminSession(null);
     setCurrentUser(null);
     setActiveProtectedDoc(null);
     setCurrentTab('admissions');
   };
 
-  const handleSwitchUser = (newUser: UserSession) => {
-    setCurrentUser(newUser);
-    if (newUser.role === 'STUDENT') {
-      setCurrentTab('courses');
+  const handlePreviewUser = (targetUser: UserSession) => {
+    if (currentUser?.role === 'ADMIN' && !adminSession) {
+      setAdminSession(currentUser);
     }
-    if (newUser.role === 'ADMIN') {
-      setIsApprovalPopupDismissed(false);
-    }
-    logSecurityEvent({
-      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
-      actorName: newUser.name,
-      actorRole: newUser.role,
-      action: 'STUDENT_LOGIN',
-      ipAddress: newUser.studentDetails?.ipAddress?.split(' ')[0] || '127.0.0.1',
-      status: 'LOGGED',
-      details: `Switched session to ${newUser.role} (${newUser.name}).`
-    });
+    setCurrentUser(targetUser);
+    setCurrentTab(targetUser.role === 'STUDENT' ? 'courses' : 'admissions');
+  };
+
+  const handleExitPreview = () => {
+    if (!adminSession) return;
+    setCurrentUser(adminSession);
+    setAdminSession(null);
+    setCurrentTab('admissions');
+    setIsApprovalPopupDismissed(false);
   };
 
   const handleSubmitSignupRequest = async (
@@ -263,9 +259,11 @@ export function App() {
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
       <Navbar
         currentUser={currentUser}
+        adminSession={adminSession}
         currentTab={currentTab}
         onSelectTab={setCurrentTab}
-        onSwitchUser={handleSwitchUser}
+        onPreviewUser={handlePreviewUser}
+        onExitPreview={handleExitPreview}
         onLogout={handleLogout}
         activeLeadsCount={leads.length}
         coursesCount={courses.length}
@@ -285,29 +283,37 @@ export function App() {
         />
 
         <main className="flex-1 p-6 sm:p-8 overflow-y-auto">
-          {currentTab === 'admissions' && !isStudent && (
-            <LeadPipelineView
-              leads={leads}
-              courses={courses}
-              onAddLead={handleAddLead}
-              onBulkAddLeads={handleBulkAddLeads}
-              onUpdateLeadStatus={handleUpdateLeadStatus}
-              onUpdateLeadPayment={handleUpdateLeadPayment}
-            />
-          )}
+          {isLoadingDb ? (
+            <div className="flex items-center justify-center h-64 text-xs text-slate-500">
+              Loading data from server database...
+            </div>
+          ) : (
+            <>
+              {currentTab === 'admissions' && !isStudent && (
+                <LeadPipelineView
+                  leads={leads}
+                  courses={courses}
+                  onAddLead={handleAddLead}
+                  onBulkAddLeads={handleBulkAddLeads}
+                  onUpdateLeadStatus={handleUpdateLeadStatus}
+                  onUpdateLeadPayment={handleUpdateLeadPayment}
+                />
+              )}
 
-          {currentTab === 'courses' && (
-            <CoursesView
-              courses={courses}
-              leads={leads}
-              currentUser={currentUser}
-              documents={documents}
-              onOpenDocument={handleOpenDoc}
-              onCreateCourseWithPdf={handleCreateCourseWithPdf}
-              onDeleteCourse={handleDeleteCourse}
-              onUploadMaterialToCourse={handleUploadMaterialToCourse}
-              onLogSecurityEvent={logSecurityEvent}
-            />
+              {currentTab === 'courses' && (
+                <CoursesView
+                  courses={courses}
+                  leads={leads}
+                  currentUser={currentUser}
+                  documents={documents}
+                  onOpenDocument={handleOpenDoc}
+                  onCreateCourseWithPdf={handleCreateCourseWithPdf}
+                  onDeleteCourse={handleDeleteCourse}
+                  onUploadMaterialToCourse={handleUploadMaterialToCourse}
+                  onLogSecurityEvent={logSecurityEvent}
+                />
+              )}
+            </>
           )}
         </main>
       </div>

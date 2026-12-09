@@ -92,7 +92,7 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
     guardianName: '',
     email: '',
     phone: '',
-    gradeApplying: courses[0]?.semester || 'Foundation to Intermediate',
+    gradeApplying: courses[0]?.semester || '',
     status: 'ENROLLED' as Lead['status'],
     source: 'WEBSITE' as Lead['source'],
     lastContacted: 'Today',
@@ -155,7 +155,7 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
       guardianName: '',
       email: '',
       phone: '',
-      gradeApplying: courses[0]?.semester || 'Foundation to Intermediate',
+      gradeApplying: courses[0]?.semester || '',
       status: 'ENROLLED',
       source: 'WEBSITE',
       lastContacted: 'Today',
@@ -180,15 +180,15 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
   const handleDownloadTemplate = () => {
     const sampleRows = [
       {
-        'Student Name': 'Example Student',
-        'Guardian Name': 'Guardian Name',
-        Phone: '+91 98000 00000',
-        Email: 'student@example.com',
-        'Batch / Level': courses[0]?.semester || 'Foundation to Intermediate',
-        'Course Code': courses[0]?.code || 'TFI-101',
+        'Student Name': '',
+        'Guardian Name': '',
+        Phone: '',
+        Email: '',
+        'Batch / Level': courses[0]?.semester || '',
+        'Course Code': courses[0]?.code || '',
         'Payment Status': 'PAID',
         'Payment Date': todayStr,
-        Notes: 'Paid 1-month fee'
+        Notes: ''
       }
     ];
     const ws = XLSX.utils.json_to_sheet(sampleRows);
@@ -236,7 +236,7 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
         const gradeApplying =
           getCol(row, ['batchlevel', 'batch', 'level', 'track', 'grade', 'gradeapplying', 'course']) ||
           courses[0]?.semester ||
-          'Foundation to Intermediate';
+          '';
         const courseCode = getCol(row, ['coursecode', 'code']);
         const matchedCourse =
           courses.find(c => c.code.toLowerCase() === courseCode.toLowerCase()) || courses[0];
@@ -909,7 +909,7 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
                     type="text"
                     value={formData.gradeApplying}
                     onChange={(e) => setFormData({ ...formData, gradeApplying: e.target.value })}
-                    placeholder="Foundation to Intermediate"
+                    placeholder="Enter batch or level"
                     className="w-full text-xs px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20 focus:outline-none"
                   />
                 </div>
