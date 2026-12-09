@@ -281,12 +281,14 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
     }
   };
 
-  const handleConfirmExcelImport = () => {
+  const handleConfirmExcelImport = async () => {
     if (excelPreviewRows.length === 0) return;
     if (onBulkAddLeads) {
-      onBulkAddLeads(excelPreviewRows);
+      await onBulkAddLeads(excelPreviewRows);
     } else {
-      excelPreviewRows.forEach(item => onAddLead(item));
+      for (const item of excelPreviewRows) {
+        await onAddLead(item);
+      }
     }
     setIsExcelModalOpen(false);
     setExcelFileName('');

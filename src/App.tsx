@@ -1,7 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   UserPlus,
-  ShieldCheck,
   CheckCircle2,
   XCircle,
   GraduationCap,
@@ -25,7 +24,6 @@ import {
   UserSession,
   Lead,
   Course,
-  CourseMaterial,
   ProtectedDocument,
   PaymentStatus,
   SecurityAuditLog,
@@ -33,43 +31,42 @@ import {
   SignupRequest,
   RegisteredUser
 } from './types';
-import { deletePdfBlob } from './utils/pdfStorage';
+import {
+  apiAddLead,
+  apiAddMaterialToCourse,
+  apiApproveSignup,
+  apiBulkAddLeads,
+  apiCreateCourseWithPdf,
+  apiDeleteCourse,
+  apiLogAuditEvent,
+  apiRejectSignup,
+  apiSubmitSignup,
+  apiUpdateLeadPayment,
+  apiUpdateLeadStatus,
+  BootstrapPayload,
+  fetchBootstrapState
+} from './utils/apiClient';
 
-const STORAGE_KEYS = {
-  LEADS: 'sriyam_crm_leads_v2',
-  COURSES: 'sriyam_crm_courses_v2',
-  DOCS: 'sriyam_crm_docs_v2',
-  SIGNUPS: 'sriyam_crm_signup_requests_v1',
-  USERS: 'sriyam_crm_users_v1'
-};
-
-function readStored<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
+const SESSION_KEY = 'sriyam_active_session_v1';
 
 export function App() {
-  const [currentUser, setCurrentUser] = useState<UserSession | null>(null);
-  const [currentTab, setCurrentTab] = useState<TabType>('admissions');
+  const [currentUser, setCurrentUser] = useState<UserSession | null>(() => {
+    try {
+      const saved = sessionStorage.getItem(SESSION_KEY);
+      return saved ? (JSON.parse(saved) as UserSession) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [currentTab, setCurrentTab] = useState<TabType>(() =>
+    currentUser?.role === 'STUDENT' ? 'courses' : 'admissions'
+  );
 
-  const [leads, setLeads] = useState<Lead[]>(() => readStored(STORAGE_KEYS.LEADS, INITIAL_LEADS));
-  const [courses, setCourses] = useState<Course[]>(() => readStored(STORAGE_KEYS.COURSES, INITIAL_COURSES));
-  const [documents, setDocuments] = useState<ProtectedDocument[]>(() =>
-    readStored(STORAGE_KEYS.DOCS, INITIAL_PROTECTED_DOCUMENTS)
-  );
-  const [signupRequests, setSignupRequests] = useState<SignupRequest[]>(() =>
-    readStored(STORAGE_KEYS.SIGNUPS, [])
-  );
-  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>(() =>
-    readStored(STORAGE_KEYS.USERS, [])
-  );
-  const [auditLogs, setAuditLogs] = useState<SecurityAuditLog[]>([]);
-
+  const [leads, setLeads] = useState<Lead[]>(INITIAL_LEADS);
+  const [courses, setCourses] = useState<Course[]>(INITIAL_COURSES);
+  const [documents, setDocuments] = useState<ProtectedDocument[]>(INITIAL_PROTECTED_DOCUMENTS);
+  const [signupRequests, setSignupRequests] = useState<SignupRequest[]>([]);
+  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>([]);
   const [activeProtectedDoc, setActiveProtectedDoc] = useState<ProtectedDocument | null>(null);
 
   // Admin Account Approval Popup state
@@ -77,54 +74,47 @@ export function App() {
   const [addApprovedStudentToAdmissions, setAddApprovedStudentToAdmissions] = useState(true);
   const [isApprovalPopupDismissed, setIsApprovalPopupDismissed] = useState(false);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.LEADS, JSON.stringify(leads));
-    } catch {}
-  }, [leads]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.COURSES, JSON.stringify(courses));
-    } catch {}
-  }, [courses]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.DOCS, JSON.stringify(documents));
-    } catch {}
-  }, [documents]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.SIGNUPS, JSON.stringify(signupRequests));
-    } catch {}
-  }, [signupRequests]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(registeredUsers));
-    } catch {}
-  }, [registeredUsers]);
-
-  // Listen for cross-tab storage updates so Admin immediately receives popup when someone signs up in another tab
-  useEffect(() => {
-    const handleStorageSync = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEYS.SIGNUPS && e.newValue) {
-        try {
-          setSignupRequests(JSON.parse(e.newValue));
-          setIsApprovalPopupDismissed(false);
-        } catch {}
-      }
-      if (e.key === STORAGE_KEYS.USERS && e.newValue) {
-        try {
-          setRegisteredUsers(JSON.parse(e.newValue));
-        } catch {}
-      }
-    };
-    window.addEventListener('storage', handleStorageSync);
-    return () => window.removeEventListener('storage', handleStorageSync);
+  const applyBootstrap = useCallback((payload: BootstrapPayload) => {
+    setLeads(payload.leads);
+    setCourses(payload.courses);
+    setDocuments(payload.documents);
+    setSignupRequests(payload.signupRequests);
+    setRegisteredUsers(payload.registeredUsers);
   }, []);
+
+  const refreshFromServer = useCallback(async () => {
+    try {
+      const state = await fetchBootstrapState();
+      applyBootstrap(state);
+    } catch (err) {
+      console.warn('Database sync skipped:', err);
+    }
+  }, [applyBootstrap]);
+
+  // Initial load from MariaDB
+  useEffect(() => {
+    refreshFromServer();
+  }, [refreshFromServer]);
+
+  // Poll for live updates (e.g. new user sign-ups from other devices) when Admin is signed in
+  useEffect(() => {
+    if (!currentUser || currentUser.role !== 'ADMIN') return;
+    const timer = setInterval(() => {
+      refreshFromServer();
+    }, 6000);
+    return () => clearInterval(timer);
+  }, [currentUser, refreshFromServer]);
+
+  // Persist current session tab reload safely
+  useEffect(() => {
+    try {
+      if (currentUser) {
+        sessionStorage.setItem(SESSION_KEY, JSON.stringify(currentUser));
+      } else {
+        sessionStorage.removeItem(SESSION_KEY);
+      }
+    } catch {}
+  }, [currentUser]);
 
   const isStudent = currentUser?.role === 'STUDENT';
   const isAdmin = currentUser?.role === 'ADMIN';
@@ -132,26 +122,14 @@ export function App() {
   const activePendingSignup = pendingSignups[0] || null;
 
   const logSecurityEvent = (eventData: Omit<SecurityAuditLog, 'id'>) => {
-    const newLog: SecurityAuditLog = {
-      ...eventData,
-      id: `log-${Date.now()}`
-    };
-    setAuditLogs(prev => [newLog, ...prev]);
+    apiLogAuditEvent(eventData);
   };
 
   const handleLoginSuccess = (user: UserSession) => {
     setCurrentUser(user);
     setCurrentTab(user.role === 'STUDENT' ? 'courses' : 'admissions');
     setIsApprovalPopupDismissed(false);
-    logSecurityEvent({
-      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
-      actorName: `${user.name} (${user.studentDetails?.rollNo || user.role})`,
-      actorRole: user.role,
-      action: 'STUDENT_LOGIN',
-      ipAddress: user.studentDetails?.ipAddress?.split(' ')[0] || '127.0.0.1',
-      status: 'LOGGED',
-      details: `${user.role} logged in. Course safe access control active.`
-    });
+    refreshFromServer();
   };
 
   const handleLogout = () => {
@@ -179,199 +157,85 @@ export function App() {
     });
   };
 
-  // Handle new user sign-up submission (manual or Google)
-  const handleSubmitSignupRequest = (
+  const handleSubmitSignupRequest = async (
     req: Omit<SignupRequest, 'id' | 'status' | 'requestedAt'>
-  ): { ok: boolean; message: string } => {
-    const normalizedEmail = req.email.trim().toLowerCase();
-
-    const alreadyUser = registeredUsers.some(u => u.email.trim().toLowerCase() === normalizedEmail);
-    if (alreadyUser) {
-      return { ok: false, message: 'An approved account with this email already exists. Please Sign In instead.' };
+  ): Promise<{ ok: boolean; message: string }> => {
+    const res = await apiSubmitSignup(req);
+    if (res.ok) {
+      await refreshFromServer();
+      setIsApprovalPopupDismissed(false);
     }
-
-    const alreadyPending = signupRequests.some(
-      r => r.email.trim().toLowerCase() === normalizedEmail && r.status === 'PENDING'
-    );
-    if (alreadyPending) {
-      return { ok: false, message: 'A sign-up request for this email is already pending Administrator approval.' };
-    }
-
-    const newReq: SignupRequest = {
-      ...req,
-      id: `req-${Date.now()}`,
-      status: 'PENDING',
-      requestedAt: new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
-    };
-
-    setSignupRequests(prev => [newReq, ...prev]);
-    setIsApprovalPopupDismissed(false);
-
-    return {
-      ok: true,
-      message:
-        'Account request submitted! An Administrator will approve your account and assign your role (Student or Faculty) before you can sign in.'
-    };
+    return { ok: res.ok, message: res.message };
   };
 
-  // Admin approves pending signup as Student or Faculty
-  const handleApproveSignup = (req: SignupRequest, role: 'STUDENT' | 'TEACHER') => {
-    const newUser: RegisteredUser = {
-      id: `usr-${Date.now()}`,
-      name: req.name,
-      email: req.email,
-      phone: req.phone,
-      password: req.password,
-      authProvider: req.authProvider,
-      role,
-      createdAt: new Date().toISOString().split('T')[0]
-    };
-
-    setRegisteredUsers(prev => [newUser, ...prev]);
-    setSignupRequests(prev =>
-      prev.map(r => (r.id === req.id ? { ...r, status: 'APPROVED', assignedRole: role } : r))
-    );
-
-    if (role === 'STUDENT' && addApprovedStudentToAdmissions) {
-      const existsInLeads = leads.some(
-        l => l.email && l.email.trim().toLowerCase() === req.email.trim().toLowerCase()
-      );
-      if (!existsInLeads) {
-        handleAddLead({
-          studentName: req.name,
-          guardianName: '',
-          email: req.email,
-          phone: req.phone || 'Not provided',
-          gradeApplying: courses[0]?.semester || 'Foundation to Intermediate',
-          status: 'ENROLLED',
-          source: 'WEBSITE',
-          lastContacted: 'Today',
-          notes: `Approved from ${req.authProvider === 'GOOGLE' ? 'Google' : 'Manual'} Sign-Up. Mark PAID to start 1-month timer.`,
-          priority: 'HIGH',
-          paymentStatus: 'UNPAID',
-          assignedCourseId: courses[0]?.id || ''
-        });
-      }
-    }
-
-    logSecurityEvent({
-      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
-      actorName: currentUser?.name || 'Admin',
-      actorRole: 'ADMIN',
-      action: 'STUDENT_LOGIN',
-      ipAddress: '127.0.0.1',
-      status: 'LOGGED',
-      details: `Admin approved sign-up for ${req.name} (${req.email}) as ${role === 'TEACHER' ? 'FACULTY' : 'STUDENT'}.`
-    });
+  const handleApproveSignup = async (req: SignupRequest, role: 'STUDENT' | 'TEACHER') => {
+    const updated = await apiApproveSignup(req.id, role, addApprovedStudentToAdmissions);
+    applyBootstrap(updated);
   };
 
-  const handleRejectSignup = (req: SignupRequest) => {
-    setSignupRequests(prev => prev.map(r => (r.id === req.id ? { ...r, status: 'REJECTED' } : r)));
+  const handleRejectSignup = async (req: SignupRequest) => {
+    const updated = await apiRejectSignup(req.id);
+    applyBootstrap(updated);
   };
 
-  const handleAddLead = (newLeadData: Omit<Lead, 'id' | 'createdAt'>) => {
-    const newLead: Lead = {
-      ...newLeadData,
-      id: `lead-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      createdAt: new Date().toISOString().split('T')[0]
-    };
-    setLeads(prev => [newLead, ...prev]);
+  const handleAddLead = async (newLeadData: Omit<Lead, 'id' | 'createdAt'>) => {
+    const updated = await apiAddLead(newLeadData);
+    applyBootstrap(updated);
   };
 
-  const handleBulkAddLeads = (newLeadsData: Omit<Lead, 'id' | 'createdAt'>[]) => {
-    const today = new Date().toISOString().split('T')[0];
-    const formatted: Lead[] = newLeadsData.map((data, idx) => ({
-      ...data,
-      id: `lead-${Date.now()}-${idx}`,
-      createdAt: today
-    }));
-    setLeads(prev => [...formatted, ...prev]);
+  const handleBulkAddLeads = async (newLeadsData: Omit<Lead, 'id' | 'createdAt'>[]) => {
+    const updated = await apiBulkAddLeads(newLeadsData);
+    applyBootstrap(updated);
   };
 
-  const handleUpdateLeadStatus = (leadId: string, nextStatus: Lead['status']) => {
-    setLeads(prev =>
-      prev.map(l => (l.id === leadId ? { ...l, status: nextStatus, lastContacted: 'Today' } : l))
-    );
+  const handleUpdateLeadStatus = async (leadId: string, nextStatus: Lead['status']) => {
+    const updated = await apiUpdateLeadStatus(leadId, nextStatus);
+    applyBootstrap(updated);
   };
 
-  const handleUpdateLeadPayment = (
+  const handleUpdateLeadPayment = async (
     leadId: string,
     paymentStatus: PaymentStatus,
     paidDate?: string,
     assignedCourseId?: string
   ) => {
-    setLeads(prev =>
-      prev.map(l =>
-        l.id === leadId
-          ? {
-              ...l,
-              paymentStatus,
-              paidDate: paymentStatus === 'PAID' ? paidDate || new Date().toISOString().split('T')[0] : undefined,
-              assignedCourseId: assignedCourseId || l.assignedCourseId
-            }
-          : l
-      )
-    );
-
-    logSecurityEvent({
-      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
-      actorName: `${currentUser?.name || 'Admin'}`,
-      actorRole: currentUser?.role || 'ADMIN',
-      action: 'DOCUMENT_VIEWED',
-      ipAddress: '127.0.0.1',
-      status: 'LOGGED',
-      details: `Updated admission payment status to ${paymentStatus} for ID ${leadId}.`
-    });
+    const updated = await apiUpdateLeadPayment(leadId, paymentStatus, paidDate, assignedCourseId);
+    applyBootstrap(updated);
   };
 
-  const handleAddCourse = (newCourse: Course, docPayload?: ProtectedDocument) => {
-    setCourses(prev => [newCourse, ...prev]);
-    if (docPayload) {
-      setDocuments(prev => [docPayload, ...prev]);
-    }
+  const handleCreateCourseWithPdf = async (params: {
+    title: string;
+    code: string;
+    department: string;
+    semester: string;
+    instructor: string;
+    description: string;
+    pdfTitle: string;
+    totalPages: number;
+    file: File;
+  }): Promise<string> => {
+    const res = await apiCreateCourseWithPdf(params);
+    applyBootstrap(res.data);
+    return res.courseId;
   };
 
-  const handleDeleteCourse = (courseId: string) => {
-    const targetCourse = courses.find(c => c.id === courseId);
-    if (targetCourse) {
-      const docIds = new Set(targetCourse.materials.map(m => m.documentRefId).filter(Boolean));
-      targetCourse.materials.forEach(m => {
-        if (m.storageKey) deletePdfBlob(m.storageKey);
-      });
-      setDocuments(prev => prev.filter(d => !docIds.has(d.id)));
-    }
-    setCourses(prev => prev.filter(c => c.id !== courseId));
-    logSecurityEvent({
-      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
-      actorName: currentUser?.name || 'Admin',
-      actorRole: currentUser?.role || 'ADMIN',
-      action: 'DOCUMENT_VIEWED',
-      ipAddress: '127.0.0.1',
-      status: 'LOGGED',
-      details: `Course ${courseId} deleted by Administrator.`
-    });
+  const handleUploadMaterialToCourse = async (params: {
+    courseId: string;
+    title: string;
+    totalPages: number;
+    file: File;
+  }): Promise<void> => {
+    const updated = await apiAddMaterialToCourse(params);
+    applyBootstrap(updated);
   };
 
-  const handleAddMaterialToCourse = (courseId: string, material: CourseMaterial, docPayload?: ProtectedDocument) => {
-    setCourses(prev =>
-      prev.map(c =>
-        c.id === courseId
-          ? {
-              ...c,
-              materials: [...(c.materials || []), material]
-            }
-          : c
-      )
-    );
-
-    if (docPayload) {
-      setDocuments(prev => [docPayload, ...prev]);
-    }
+  const handleDeleteCourse = async (courseId: string) => {
+    const updated = await apiDeleteCourse(courseId);
+    applyBootstrap(updated);
   };
 
   const handleOpenDoc = (doc: ProtectedDocument) => {
     if (!currentUser) return;
-    setDocuments(prev => prev.map(d => (d.id === doc.id ? { ...d, viewsCount: d.viewsCount + 1 } : d)));
     setActiveProtectedDoc(doc);
 
     logSecurityEvent({
@@ -389,9 +253,6 @@ export function App() {
   if (!currentUser) {
     return (
       <LoginPage
-        leads={leads}
-        registeredUsers={registeredUsers}
-        signupRequests={signupRequests}
         onSubmitSignupRequest={handleSubmitSignupRequest}
         onLoginSuccess={handleLoginSuccess}
       />
@@ -442,9 +303,9 @@ export function App() {
               currentUser={currentUser}
               documents={documents}
               onOpenDocument={handleOpenDoc}
-              onAddCourse={handleAddCourse}
+              onCreateCourseWithPdf={handleCreateCourseWithPdf}
               onDeleteCourse={handleDeleteCourse}
-              onAddMaterialToCourse={handleAddMaterialToCourse}
+              onUploadMaterialToCourse={handleUploadMaterialToCourse}
               onLogSecurityEvent={logSecurityEvent}
             />
           )}
@@ -488,11 +349,8 @@ export function App() {
               </div>
             </div>
 
-            {/* Role Selection: Student vs Faculty */}
             <div className="space-y-2 mb-4">
-              <label className="block text-xs font-bold text-slate-700">
-                Assign Account Role *
-              </label>
+              <label className="block text-xs font-bold text-slate-700">Assign Account Role *</label>
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"

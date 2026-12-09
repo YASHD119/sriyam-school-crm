@@ -15,14 +15,13 @@ import {
   UserPlus,
   X
 } from 'lucide-react';
-import { Lead, RegisteredUser, SignupRequest, UserSession } from '../types';
-import { SYSTEM_USERS } from '../data/initialData';
+import { SignupRequest, UserSession } from '../types';
+import { apiGoogleSignIn, apiLogin } from '../utils/apiClient';
 
 interface LoginPageProps {
-  leads?: Lead[];
-  registeredUsers?: RegisteredUser[];
-  signupRequests?: SignupRequest[];
-  onSubmitSignupRequest: (req: Omit<SignupRequest, 'id' | 'status' | 'requestedAt'>) => { ok: boolean; message: string };
+  onSubmitSignupRequest: (
+    req: Omit<SignupRequest, 'id' | 'status' | 'requestedAt'>
+  ) => Promise<{ ok: boolean; message: string }>;
   onLoginSuccess: (user: UserSession) => void;
 }
 
@@ -48,9 +47,6 @@ const GoogleIcon = () => (
 );
 
 export const LoginPage: React.FC<LoginPageProps> = ({
-  leads = [],
-  registeredUsers = [],
-  signupRequests = [],
   onSubmitSignupRequest,
   onLoginSuccess
 }) => {
@@ -67,7 +63,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [signupPhone, setSignupPhone] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
 
-  // Google Modal State (for Google Sign-Up or Google Sign-In)
+  // Google Modal State
   const [googleDialogMode, setGoogleDialogMode] = useState<'signup' | 'signin' | null>(null);
   const [googleName, setGoogleName] = useState('');
   const [googleEmail, setGoogleEmail] = useState('');
@@ -78,118 +74,27 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
     setSuccessMessage(null);
     setIsLoading(true);
 
-    setTimeout(() => {
-      const trimmedUser = username.trim().toLowerCase();
-      const trimmedPass = password.trim();
-
-      // 1. Admin login: username "admin", password "admin123"
-      if (trimmedUser === 'admin' && trimmedPass === 'admin123') {
-        setIsLoading(false);
-        onLoginSuccess(SYSTEM_USERS[0]);
-        return;
+    try {
+      const res = await apiLogin(username, password);
+      if (res.ok && res.user) {
+        onLoginSuccess(res.user);
+      } else {
+        setErrorMessage(res.message || 'Invalid username or password.');
       }
-
-      // 2. Faculty/Teacher login: username "teacher" or "faculty", password "teacher123"
-      if (
-        (trimmedUser === 'teacher' || trimmedUser === 'faculty') &&
-        (trimmedPass === 'teacher123' || trimmedPass === 'admin123')
-      ) {
-        setIsLoading(false);
-        onLoginSuccess(SYSTEM_USERS[1]);
-        return;
-      }
-
-      // 3. Approved registered user login (Manual or Google)
-      const matchedRegistered = registeredUsers.find(
-        u =>
-          u.email.trim().toLowerCase() === trimmedUser ||
-          u.name.trim().toLowerCase() === trimmedUser
-      );
-      if (matchedRegistered) {
-        const isValidPass =
-          matchedRegistered.authProvider === 'GOOGLE'
-            ? true
-            : matchedRegistered.password === trimmedPass;
-
-        if (isValidPass) {
-          setIsLoading(false);
-          onLoginSuccess({
-            id: matchedRegistered.id,
-            name: matchedRegistered.name,
-            email: matchedRegistered.email,
-            role: matchedRegistered.role,
-            studentDetails:
-              matchedRegistered.role === 'STUDENT'
-                ? {
-                    rollNo: matchedRegistered.id.toUpperCase().slice(0, 12),
-                    grade: 'Registered Student',
-                    ipAddress: '127.0.0.1'
-                  }
-                : undefined
-          });
-          return;
-        }
-      }
-
-      // 4. Admitted student login by registered email or full name
-      const matchedLead = leads.find(
-        l =>
-          (l.email && l.email.trim().toLowerCase() === trimmedUser) ||
-          l.studentName.trim().toLowerCase() === trimmedUser
-      );
-      if (matchedLead && (trimmedPass === 'student123' || trimmedPass === 'admin123')) {
-        setIsLoading(false);
-        onLoginSuccess({
-          id: `lead-user-${matchedLead.id}`,
-          name: matchedLead.studentName,
-          email: matchedLead.email || `${matchedLead.studentName.toLowerCase().replace(/\s+/g, '.')}@student.sriyam`,
-          role: 'STUDENT',
-          studentDetails: {
-            rollNo: matchedLead.id.toUpperCase(),
-            grade: matchedLead.gradeApplying,
-            ipAddress: '127.0.0.1'
-          }
-        });
-        return;
-      }
-
-      // 5. Generic student account login
-      if (trimmedUser === 'student' && (trimmedPass === 'student123' || trimmedPass === 'admin123')) {
-        setIsLoading(false);
-        onLoginSuccess(SYSTEM_USERS[2]);
-        return;
-      }
-
-      // 6. Check if user is waiting on Admin approval or was rejected
-      const pendingOrRejected = signupRequests.find(
-        r =>
-          r.email.trim().toLowerCase() === trimmedUser ||
-          r.name.trim().toLowerCase() === trimmedUser
-      );
-      if (pendingOrRejected) {
-        setIsLoading(false);
-        if (pendingOrRejected.status === 'PENDING') {
-          setErrorMessage('Your account sign-up is pending Administrator approval. Please wait for Admin confirmation.');
-        } else if (pendingOrRejected.status === 'REJECTED') {
-          setErrorMessage('Your sign-up request was declined by the Administrator.');
-        } else {
-          setErrorMessage('Invalid password for this approved account.');
-        }
-        return;
-      }
-
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Unable to connect to Sriyam authentication server.');
+    } finally {
       setIsLoading(false);
-      setErrorMessage('Invalid username or password. Please verify your credentials or sign up.');
-    }, 300);
+    }
   };
 
-  const handleManualSignupSubmit = (e: React.FormEvent) => {
+  const handleManualSignupSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
     setSuccessMessage(null);
@@ -199,27 +104,33 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       return;
     }
 
-    const res = onSubmitSignupRequest({
-      name: signupName.trim(),
-      email: signupEmail.trim(),
-      phone: signupPhone.trim() || 'Not provided',
-      password: signupPassword.trim(),
-      authProvider: 'MANUAL'
-    });
+    setIsLoading(true);
+    try {
+      const res = await onSubmitSignupRequest({
+        name: signupName.trim(),
+        email: signupEmail.trim(),
+        phone: signupPhone.trim() || 'Not provided',
+        password: signupPassword.trim(),
+        authProvider: 'MANUAL'
+      });
 
-    if (!res.ok) {
-      setErrorMessage(res.message);
-      return;
+      if (!res.ok) {
+        setErrorMessage(res.message);
+      } else {
+        setSuccessMessage(res.message);
+        setSignupName('');
+        setSignupEmail('');
+        setSignupPhone('');
+        setSignupPassword('');
+      }
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Sign-up submission failed.');
+    } finally {
+      setIsLoading(false);
     }
-
-    setSuccessMessage(res.message);
-    setSignupName('');
-    setSignupEmail('');
-    setSignupPhone('');
-    setSignupPassword('');
   };
 
-  const handleGoogleDialogSubmit = (e: React.FormEvent) => {
+  const handleGoogleDialogSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
     setSuccessMessage(null);
@@ -227,63 +138,48 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     const normalizedEmail = googleEmail.trim().toLowerCase();
     if (!normalizedEmail) return;
 
-    if (googleDialogMode === 'signup') {
-      if (!googleName.trim()) {
-        setErrorMessage('Please enter your Google account full name.');
-        return;
-      }
-      const res = onSubmitSignupRequest({
-        name: googleName.trim(),
-        email: googleEmail.trim(),
-        phone: googlePhone.trim() || 'Google Verified',
-        authProvider: 'GOOGLE'
-      });
-      setGoogleDialogMode(null);
-      setGoogleName('');
-      setGoogleEmail('');
-      setGooglePhone('');
-
-      if (!res.ok) {
-        setErrorMessage(res.message);
-      } else {
-        setSuccessMessage(res.message);
-      }
-      return;
-    }
-
-    if (googleDialogMode === 'signin') {
-      const approvedGoogleUser = registeredUsers.find(
-        u => u.email.trim().toLowerCase() === normalizedEmail
-      );
-      setGoogleDialogMode(null);
-      setGoogleEmail('');
-
-      if (approvedGoogleUser) {
-        onLoginSuccess({
-          id: approvedGoogleUser.id,
-          name: approvedGoogleUser.name,
-          email: approvedGoogleUser.email,
-          role: approvedGoogleUser.role,
-          studentDetails:
-            approvedGoogleUser.role === 'STUDENT'
-              ? {
-                  rollNo: approvedGoogleUser.id.toUpperCase().slice(0, 12),
-                  grade: 'Google Registered Student',
-                  ipAddress: '127.0.0.1'
-                }
-              : undefined
+    setIsLoading(true);
+    try {
+      if (googleDialogMode === 'signup') {
+        if (!googleName.trim()) {
+          setErrorMessage('Please enter your Google account full name.');
+          setIsLoading(false);
+          return;
+        }
+        const res = await onSubmitSignupRequest({
+          name: googleName.trim(),
+          email: googleEmail.trim(),
+          phone: googlePhone.trim() || 'Google Verified',
+          authProvider: 'GOOGLE'
         });
+        setGoogleDialogMode(null);
+        setGoogleName('');
+        setGoogleEmail('');
+        setGooglePhone('');
+
+        if (!res.ok) {
+          setErrorMessage(res.message);
+        } else {
+          setSuccessMessage(res.message);
+        }
         return;
       }
 
-      const pendingReq = signupRequests.find(r => r.email.trim().toLowerCase() === normalizedEmail);
-      if (pendingReq?.status === 'PENDING') {
-        setErrorMessage('Your Google sign-up request is still pending Administrator approval.');
-      } else if (pendingReq?.status === 'REJECTED') {
-        setErrorMessage('Your Google sign-up request was declined by the Administrator.');
-      } else {
-        setErrorMessage('No approved Google account found with that email. Please sign up first.');
+      if (googleDialogMode === 'signin') {
+        const res = await apiGoogleSignIn(normalizedEmail);
+        setGoogleDialogMode(null);
+        setGoogleEmail('');
+        if (res.ok && res.user) {
+          onLoginSuccess(res.user);
+        } else {
+          setErrorMessage(res.message || 'Unable to sign in with that Google email.');
+        }
       }
+    } catch (err: any) {
+      setGoogleDialogMode(null);
+      setErrorMessage(err?.message || 'Google authentication request failed.');
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -352,7 +248,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         </div>
 
         <div className="relative z-10 pt-6 border-t border-emerald-800/60 flex items-center justify-between text-xs text-slate-400">
-          <span>Sriyam School • Course Safe & Admissions</span>
+          <span>Sriyam School • Hosted on sriyamschool.com</span>
           <span>AES-256 DRM Protected</span>
         </div>
       </div>
@@ -373,7 +269,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               </div>
             </div>
 
-            {/* Auth Mode Switcher: Sign In vs Sign Up */}
             <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-xl border border-slate-200 mb-5">
               <button
                 type="button"
@@ -383,9 +278,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   setSuccessMessage(null);
                 }}
                 className={`py-2 rounded-lg text-xs font-bold transition ${
-                  authMode === 'signin'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
+                  authMode === 'signin' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 Sign In
@@ -398,9 +291,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   setSuccessMessage(null);
                 }}
                 className={`py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
-                  authMode === 'signup'
-                    ? 'bg-white text-emerald-800 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
+                  authMode === 'signup' ? 'bg-white text-emerald-800 shadow-xs' : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 <UserPlus className="w-3.5 h-3.5" />
@@ -531,7 +422,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             </div>
           ) : (
             <div className="space-y-4">
-              {/* Google Account Sign-Up */}
               <button
                 type="button"
                 onClick={() => {
@@ -626,10 +516,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
                 <button
                   type="submit"
-                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm shadow-md shadow-emerald-700/20 flex items-center justify-center gap-2 transition cursor-pointer"
+                  disabled={isLoading}
+                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold text-sm shadow-md shadow-emerald-700/20 flex items-center justify-center gap-2 transition cursor-pointer"
                 >
                   <UserPlus className="w-4 h-4" />
-                  <span>Submit Sign-Up Request</span>
+                  <span>{isLoading ? 'Submitting...' : 'Submit Sign-Up Request'}</span>
                 </button>
               </form>
             </div>
@@ -717,9 +608,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-xs transition"
+                  disabled={isLoading}
+                  className="px-4 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-lg shadow-xs transition"
                 >
-                  {googleDialogMode === 'signup' ? 'Continue with Google' : 'Sign In'}
+                  {isLoading ? 'Please wait...' : googleDialogMode === 'signup' ? 'Continue with Google' : 'Sign In'}
                 </button>
               </div>
             </form>

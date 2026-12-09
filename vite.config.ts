@@ -7,7 +7,18 @@ export default defineConfig({
   server: {
     port: 3001,
     host: true,
-    allowedHosts: true
+    allowedHosts: true,
+    proxy: {
+      '/api': {
+        target: 'https://crm.sriyamschool.com',
+        changeOrigin: true,
+        secure: true
+      },
+      '/uploads': {
+        target: 'https://crm.sriyamschool.com',
+        changeOrigin: true,
+        secure: true
+      }
+    }
   }
 });
-

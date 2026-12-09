@@ -32,9 +32,24 @@ interface CoursesViewProps {
   currentUser: UserSession;
   documents: ProtectedDocument[];
   onOpenDocument: (doc: ProtectedDocument) => void;
-  onAddCourse: (course: Course, docPayload?: ProtectedDocument) => void;
-  onDeleteCourse?: (courseId: string) => void;
-  onAddMaterialToCourse: (courseId: string, material: CourseMaterial, docPayload?: ProtectedDocument) => void;
+  onCreateCourseWithPdf: (params: {
+    title: string;
+    code: string;
+    department: string;
+    semester: string;
+    instructor: string;
+    description: string;
+    pdfTitle: string;
+    totalPages: number;
+    file: File;
+  }) => Promise<string>;
+  onDeleteCourse?: (courseId: string) => Promise<void> | void;
+  onUploadMaterialToCourse: (params: {
+    courseId: string;
+    title: string;
+    totalPages: number;
+    file: File;
+  }) => Promise<void>;
   onLogSecurityEvent?: (log: any) => void;
 }
 
@@ -44,9 +59,9 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
   currentUser,
   documents,
   onOpenDocument,
-  onAddCourse,
+  onCreateCourseWithPdf,
   onDeleteCourse,
-  onAddMaterialToCourse,
+  onUploadMaterialToCourse,
   onLogSecurityEvent
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
@@ -93,8 +108,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
     pdfFileName: '',
     pdfFileSize: '',
     pdfTotalPages: 1,
-    pdfUrl: '',
-    storageKey: ''
+    pdfFile: null as File | null
   });
 
   // Form for adding material to existing course
@@ -103,11 +117,11 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
     fileName: '',
     fileSize: '',
     totalPages: 1,
-    pdfUrl: '',
-    storageKey: ''
+    pdfFile: null as File | null
   });
 
   const [encryptionStatus, setEncryptionStatus] = useState<string | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
 
   const availableDepartments = Array.from(new Set(courses.map(c => c.department).filter(Boolean)));
 
@@ -120,14 +134,13 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
     return matchesSearch && matchesDept;
   });
 
-  // Read real PDF file, detect page count, persist in IndexedDB & prepare AES-256 stream metadata
+  // Read real PDF file, detect page count & prepare server upload
   const handlePdfFileSelect = async (e: React.ChangeEvent<HTMLInputElement>, isNewCourse: boolean) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     const sizeMb = (file.size / (1024 * 1024)).toFixed(1) + ' MB';
-    const storageKey = `pdf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    setEncryptionStatus('Analyzing PDF & generating AES-256-GCM encryption stream...');
+    setEncryptionStatus('Analyzing PDF & preparing AES-256-GCM server safe upload...');
 
     let pageCount = 1;
     try {
@@ -140,10 +153,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
       console.warn('Could not inspect PDF page count, defaulting to 1.', err);
     }
 
-    await savePdfBlob(storageKey, file);
-    const objectUrl = URL.createObjectURL(file);
-
-    setEncryptionStatus(`AES-256 Protected PDF Ready (${pageCount} pages, ${sizeMb})`);
+    setEncryptionStatus(`Ready for Safe Upload (${pageCount} pages, ${sizeMb})`);
 
     if (isNewCourse) {
       setNewCourseForm(prev => ({
@@ -152,8 +162,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
         pdfFileName: file.name,
         pdfFileSize: sizeMb,
         pdfTotalPages: pageCount,
-        pdfUrl: objectUrl,
-        storageKey
+        pdfFile: file
       }));
     } else {
       setMaterialForm(prev => ({
@@ -162,136 +171,79 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
         fileName: file.name,
         fileSize: sizeMb,
         totalPages: pageCount,
-        pdfUrl: objectUrl,
-        storageKey
+        pdfFile: file
       }));
     }
   };
 
-  const handleCreateCourseSubmit = (e: React.FormEvent) => {
+  const handleCreateCourseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCourseForm.title || !newCourseForm.code || !newCourseForm.pdfUrl) return;
+    if (!newCourseForm.title || !newCourseForm.code || !newCourseForm.pdfFile) return;
 
-    const courseId = `crs-${Date.now()}`;
-    const materialId = `mat-${Date.now()}`;
-    const docId = `doc-${Date.now()}`;
-
-    const newMaterial: CourseMaterial = {
-      id: materialId,
-      title: newCourseForm.pdfTitle || newCourseForm.pdfFileName || `${newCourseForm.title} Material`,
-      fileName: newCourseForm.pdfFileName,
-      fileSize: newCourseForm.pdfFileSize || 'PDF',
-      totalPages: newCourseForm.pdfTotalPages,
-      uploadedAt: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
-      encryptionAlgorithm: 'AES-256-GCM',
-      encryptionChecksum: `sha256-${Math.random().toString(36).substring(2)}${Math.random().toString(36).substring(2)}`,
-      documentRefId: docId,
-      pdfUrl: newCourseForm.pdfUrl,
-      downloadUrl: newCourseForm.pdfUrl,
-      storageKey: newCourseForm.storageKey
-    };
-
-    const newCourse: Course = {
-      id: courseId,
-      title: newCourseForm.title,
-      code: newCourseForm.code,
-      department: newCourseForm.department,
-      semester: newCourseForm.semester,
-      instructor: newCourseForm.instructor || currentUser.name,
-      enrolledCount: 0,
-      modulesCount: 1,
-      status: 'ACTIVE',
-      description: newCourseForm.description || 'Protected course material safe.',
-      materials: [newMaterial]
-    };
-
-    const docPayload: ProtectedDocument = {
-      id: docId,
-      title: newMaterial.title,
-      subject: newCourseForm.title,
-      grade: newCourseForm.semester,
-      uploadedBy: currentUser.name,
-      uploadedAt: newMaterial.uploadedAt,
-      type: 'CURRICULUM_NOTES',
-      classification: 'CONFIDENTIAL',
-      totalPages: newMaterial.totalPages,
-      viewsCount: 0,
-      fileSize: `${newMaterial.fileSize} (AES-256)`,
-      fileName: newMaterial.fileName,
-      pdfUrl: newMaterial.pdfUrl,
-      storageKey: newMaterial.storageKey
-    };
-
-    onAddCourse(newCourse, docPayload);
-    setIsAddCourseModalOpen(false);
-    setEncryptionStatus(null);
-    setExpandedCourseId(courseId);
-    setNewCourseForm({
-      title: '',
-      code: '',
-      department: 'Fashion Illustration',
-      semester: 'Foundation to Intermediate',
-      instructor: currentUser.name,
-      description: '',
-      pdfTitle: '',
-      pdfFileName: '',
-      pdfFileSize: '',
-      pdfTotalPages: 1,
-      pdfUrl: '',
-      storageKey: ''
-    });
+    setIsUploading(true);
+    setEncryptionStatus('Uploading PDF to server safe & registering in database...');
+    try {
+      const courseId = await onCreateCourseWithPdf({
+        title: newCourseForm.title,
+        code: newCourseForm.code,
+        department: newCourseForm.department,
+        semester: newCourseForm.semester,
+        instructor: newCourseForm.instructor || currentUser.name,
+        description: newCourseForm.description || 'Protected course material safe.',
+        pdfTitle: newCourseForm.pdfTitle || newCourseForm.pdfFileName,
+        totalPages: newCourseForm.pdfTotalPages,
+        file: newCourseForm.pdfFile
+      });
+      setIsAddCourseModalOpen(false);
+      setEncryptionStatus(null);
+      if (courseId) setExpandedCourseId(courseId);
+      setNewCourseForm({
+        title: '',
+        code: '',
+        department: 'Fashion Illustration',
+        semester: 'Foundation to Intermediate',
+        instructor: currentUser.name,
+        description: '',
+        pdfTitle: '',
+        pdfFileName: '',
+        pdfFileSize: '',
+        pdfTotalPages: 1,
+        pdfFile: null
+      });
+    } catch (err: any) {
+      setEncryptionStatus(`Upload failed: ${err?.message || 'Server error'}`);
+    } finally {
+      setIsUploading(false);
+    }
   };
 
-  const handleAddMaterialSubmit = (e: React.FormEvent) => {
+  const handleAddMaterialSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedCourseForMaterial || !materialForm.title || !materialForm.pdfUrl) return;
+    if (!selectedCourseForMaterial || !materialForm.title || !materialForm.pdfFile) return;
 
-    const materialId = `mat-${Date.now()}`;
-    const docId = `doc-${Date.now()}`;
-
-    const newMaterial: CourseMaterial = {
-      id: materialId,
-      title: materialForm.title,
-      fileName: materialForm.fileName,
-      fileSize: materialForm.fileSize || 'PDF',
-      totalPages: materialForm.totalPages,
-      uploadedAt: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
-      encryptionAlgorithm: 'AES-256-GCM',
-      encryptionChecksum: `sha256-${Math.random().toString(36).substring(2)}`,
-      documentRefId: docId,
-      pdfUrl: materialForm.pdfUrl,
-      downloadUrl: materialForm.pdfUrl,
-      storageKey: materialForm.storageKey
-    };
-
-    const docPayload: ProtectedDocument = {
-      id: docId,
-      title: newMaterial.title,
-      subject: selectedCourseForMaterial.title,
-      grade: selectedCourseForMaterial.semester,
-      uploadedBy: currentUser.name,
-      uploadedAt: newMaterial.uploadedAt,
-      type: 'CURRICULUM_NOTES',
-      classification: 'CONFIDENTIAL',
-      totalPages: newMaterial.totalPages,
-      viewsCount: 0,
-      fileSize: `${newMaterial.fileSize} (AES-256)`,
-      fileName: newMaterial.fileName,
-      pdfUrl: newMaterial.pdfUrl,
-      storageKey: newMaterial.storageKey
-    };
-
-    onAddMaterialToCourse(selectedCourseForMaterial.id, newMaterial, docPayload);
-    setSelectedCourseForMaterial(null);
-    setEncryptionStatus(null);
-    setMaterialForm({
-      title: '',
-      fileName: '',
-      fileSize: '',
-      totalPages: 1,
-      pdfUrl: '',
-      storageKey: ''
-    });
+    setIsUploading(true);
+    setEncryptionStatus('Uploading PDF to server safe & saving in database...');
+    try {
+      await onUploadMaterialToCourse({
+        courseId: selectedCourseForMaterial.id,
+        title: materialForm.title,
+        totalPages: materialForm.totalPages,
+        file: materialForm.pdfFile
+      });
+      setSelectedCourseForMaterial(null);
+      setEncryptionStatus(null);
+      setMaterialForm({
+        title: '',
+        fileName: '',
+        fileSize: '',
+        totalPages: 1,
+        pdfFile: null
+      });
+    } catch (err: any) {
+      setEncryptionStatus(`Upload failed: ${err?.message || 'Server error'}`);
+    } finally {
+      setIsUploading(false);
+    }
   };
 
   // Open Document Viewer
@@ -846,10 +798,10 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={!newCourseForm.pdfUrl}
+                  disabled={!newCourseForm.pdfFile || isUploading}
                   className="px-4 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg shadow-xs transition"
                 >
-                  Save & Lock in Safe
+                  {isUploading ? 'Uploading...' : 'Save & Lock in Safe'}
                 </button>
               </div>
             </form>
@@ -912,10 +864,10 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={!materialForm.pdfUrl}
+                  disabled={!materialForm.pdfFile || isUploading}
                   className="px-4 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg shadow-xs transition"
                 >
-                  Encrypt & Add
+                  {isUploading ? 'Uploading...' : 'Encrypt & Add'}
                 </button>
               </div>
             </form>
