@@ -23,8 +23,7 @@ import {
   PaymentStatus,
   SecurityAuditLog,
   TabType,
-  SignupRequest,
-  RegisteredUser
+  SignupRequest
 } from './types';
 import {
   apiAddLead,
@@ -53,7 +52,6 @@ export function App() {
       return null;
     }
   });
-  const [adminSession, setAdminSession] = useState<UserSession | null>(null);
   const [currentTab, setCurrentTab] = useState<TabType>(() =>
     currentUser?.role === 'STUDENT' ? 'courses' : 'admissions'
   );
@@ -63,7 +61,6 @@ export function App() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [documents, setDocuments] = useState<ProtectedDocument[]>([]);
   const [signupRequests, setSignupRequests] = useState<SignupRequest[]>([]);
-  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>([]);
   const [activeProtectedDoc, setActiveProtectedDoc] = useState<ProtectedDocument | null>(null);
   const [isLoadingDb, setIsLoadingDb] = useState<boolean>(true);
 
@@ -77,7 +74,6 @@ export function App() {
     setCourses(payload.courses);
     setDocuments(payload.documents);
     setSignupRequests(payload.signupRequests);
-    setRegisteredUsers(payload.registeredUsers);
   }, []);
 
   const refreshFromServer = useCallback(async () => {
@@ -123,7 +119,6 @@ export function App() {
   };
 
   const handleLoginSuccess = (user: UserSession) => {
-    setAdminSession(null);
     setCurrentUser(user);
     setCurrentTab(user.role === 'STUDENT' ? 'courses' : 'admissions');
     setIsApprovalPopupDismissed(false);
@@ -131,26 +126,9 @@ export function App() {
   };
 
   const handleLogout = () => {
-    setAdminSession(null);
     setCurrentUser(null);
     setActiveProtectedDoc(null);
     setCurrentTab('admissions');
-  };
-
-  const handlePreviewUser = (targetUser: UserSession) => {
-    if (currentUser?.role === 'ADMIN' && !adminSession) {
-      setAdminSession(currentUser);
-    }
-    setCurrentUser(targetUser);
-    setCurrentTab(targetUser.role === 'STUDENT' ? 'courses' : 'admissions');
-  };
-
-  const handleExitPreview = () => {
-    if (!adminSession) return;
-    setCurrentUser(adminSession);
-    setAdminSession(null);
-    setCurrentTab('admissions');
-    setIsApprovalPopupDismissed(false);
   };
 
   const handleSubmitSignupRequest = async (
@@ -259,16 +237,11 @@ export function App() {
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
       <Navbar
         currentUser={currentUser}
-        adminSession={adminSession}
         currentTab={currentTab}
         onSelectTab={setCurrentTab}
-        onPreviewUser={handlePreviewUser}
-        onExitPreview={handleExitPreview}
         onLogout={handleLogout}
         activeLeadsCount={leads.length}
         coursesCount={courses.length}
-        leads={leads}
-        registeredUsers={registeredUsers}
         pendingSignupCount={pendingSignups.length}
         onOpenApprovalModal={() => setIsApprovalPopupDismissed(false)}
       />
