@@ -509,7 +509,7 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
       if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
         e.preventDefault();
         e.stopPropagation();
-        triggerToast('Direct download/save is disabled. Read-only access enabled.', 'alert');
+        triggerToast('Direct download/save is disabled for Students & Faculty. Only Admin can download.', 'alert');
         recordEvent('DOCUMENT_VIEWED', 'User attempted Save shortcut (Ctrl+S / Cmd+S)', 'BLOCKED');
         return false;
       }
@@ -663,7 +663,7 @@ export const SecureDocumentViewer: React.FC<SecureDocumentViewerProps> = ({
           ) : (
             <div className="flex items-center gap-2 px-3 py-2 bg-slate-800 rounded-xl text-slate-300 text-xs border border-slate-700 font-bold">
               <Lock className="w-4 h-4 text-amber-400" />
-              <span>Reading Safe (Downloads Disabled)</span>
+              <span>Downloads Disabled (Admin Only)</span>
             </div>
           )}
 

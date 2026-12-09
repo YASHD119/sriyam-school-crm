@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import * as XLSX from 'xlsx';
 import {
   UserPlus,
   Search,
@@ -10,7 +11,10 @@ import {
   Unlock,
   AlertCircle,
   Layers,
-  BookOpen
+  BookOpen,
+  FileSpreadsheet,
+  Download,
+  UploadCloud
 } from 'lucide-react';
 import { Lead, PaymentStatus, Course } from '../types';
 import { checkCourseAccess } from '../utils/accessControl';
@@ -19,6 +23,7 @@ interface LeadPipelineViewProps {
   leads: Lead[];
   courses: Course[];
   onAddLead: (lead: Omit<Lead, 'id' | 'createdAt'>) => void;
+  onBulkAddLeads?: (leads: Omit<Lead, 'id' | 'createdAt'>[]) => void;
   onUpdateLeadStatus: (leadId: string, nextStatus: Lead['status']) => void;
   onUpdateLeadPayment: (leadId: string, paymentStatus: PaymentStatus, paidDate?: string, assignedCourseId?: string) => void;
 }
@@ -31,10 +36,39 @@ const STAGES: { id: Lead['status']; title: string; color: string }[] = [
   { id: 'ENROLLED', title: 'Enrolled', color: 'bg-teal-50 text-teal-800 border-teal-200' }
 ];
 
+function formatExcelDate(val: unknown, fallbackDate: string): string {
+  if (!val) return fallbackDate;
+  if (val instanceof Date && !Number.isNaN(val.getTime())) {
+    const yyyy = val.getFullYear();
+    const mm = String(val.getMonth() + 1).padStart(2, '0');
+    const dd = String(val.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+  const str = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  const parsed = new Date(str);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toISOString().split('T')[0];
+  }
+  return fallbackDate;
+}
+
+function getCol(row: Record<string, unknown>, candidates: string[]): string {
+  const entries = Object.entries(row);
+  for (const cand of candidates) {
+    const found = entries.find(([k]) => k.toLowerCase().replace(/[^a-z0-9]/g, '') === cand);
+    if (found && found[1] !== undefined && found[1] !== null && String(found[1]).trim() !== '') {
+      return String(found[1]).trim();
+    }
+  }
+  return '';
+}
+
 export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
   leads,
   courses,
   onAddLead,
+  onBulkAddLeads,
   onUpdateLeadStatus,
   onUpdateLeadPayment
 }) => {
@@ -43,7 +77,13 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
   const [selectedPaymentFilter, setSelectedPaymentFilter] = useState<'ALL' | 'PAID_ACTIVE' | 'PAID_EXPIRED' | 'UNPAID'>('ALL');
   const [viewMode, setViewMode] = useState<'table' | 'pipeline'>('table');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isExcelModalOpen, setIsExcelModalOpen] = useState(false);
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
+
+  // Excel import state
+  const [excelFileName, setExcelFileName] = useState<string>('');
+  const [excelPreviewRows, setExcelPreviewRows] = useState<Omit<Lead, 'id' | 'createdAt'>[]>([]);
+  const [excelError, setExcelError] = useState<string | null>(null);
 
   const todayStr = new Date().toISOString().split('T')[0];
 
@@ -136,6 +176,124 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
     onUpdateLeadPayment(leadId, currentStatus, newDate);
   };
 
+  // Download sample Excel (.xlsx) template
+  const handleDownloadTemplate = () => {
+    const sampleRows = [
+      {
+        'Student Name': 'Example Student',
+        'Guardian Name': 'Guardian Name',
+        Phone: '+91 98000 00000',
+        Email: 'student@example.com',
+        'Batch / Level': courses[0]?.semester || 'Foundation to Intermediate',
+        'Course Code': courses[0]?.code || 'TFI-101',
+        'Payment Status': 'PAID',
+        'Payment Date': todayStr,
+        Notes: 'Paid 1-month fee'
+      }
+    ];
+    const ws = XLSX.utils.json_to_sheet(sampleRows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Admissions');
+    XLSX.writeFile(wb, 'Sriyam_Admissions_Template.xlsx');
+  };
+
+  // Parse uploaded Excel/CSV sheet
+  const handleExcelFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setExcelError(null);
+    setExcelFileName(file.name);
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
+      const firstSheetName = workbook.SheetNames[0];
+      if (!firstSheetName) {
+        setExcelError('The Excel file does not contain any worksheets.');
+        setExcelPreviewRows([]);
+        return;
+      }
+
+      const sheet = workbook.Sheets[firstSheetName];
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+
+      if (rawRows.length === 0) {
+        setExcelError('No admission rows were found in the uploaded sheet.');
+        setExcelPreviewRows([]);
+        return;
+      }
+
+      const parsed: Omit<Lead, 'id' | 'createdAt'>[] = [];
+
+      for (const row of rawRows) {
+        const studentName = getCol(row, ['studentname', 'name', 'fullname', 'student', 'candidate']);
+        if (!studentName) continue;
+
+        const guardianName = getCol(row, ['guardianname', 'guardian', 'parentname', 'parent', 'contactname']);
+        const phone = getCol(row, ['phone', 'phonenumber', 'mobile', 'mobilenumber', 'contact']) || 'Not provided';
+        const email = getCol(row, ['email', 'emailaddress', 'mail']);
+        const gradeApplying =
+          getCol(row, ['batchlevel', 'batch', 'level', 'track', 'grade', 'gradeapplying', 'course']) ||
+          courses[0]?.semester ||
+          'Foundation to Intermediate';
+        const courseCode = getCol(row, ['coursecode', 'code']);
+        const matchedCourse =
+          courses.find(c => c.code.toLowerCase() === courseCode.toLowerCase()) || courses[0];
+
+        const rawPay = getCol(row, ['paymentstatus', 'payment', 'status', 'feestatus']).toUpperCase();
+        const paymentStatus: PaymentStatus = rawPay === 'PAID' || rawPay === 'YES' ? 'PAID' : 'UNPAID';
+
+        const rawDateEntry = Object.entries(row).find(([k]) =>
+          ['paymentdate', 'paiddate', 'datepaid', 'date'].includes(k.toLowerCase().replace(/[^a-z0-9]/g, ''))
+        );
+        const paidDate = paymentStatus === 'PAID' ? formatExcelDate(rawDateEntry?.[1], todayStr) : undefined;
+        const notes = getCol(row, ['notes', 'remarks', 'comment']) || `Imported via ${file.name}`;
+
+        parsed.push({
+          studentName,
+          guardianName,
+          email,
+          phone,
+          gradeApplying,
+          status: 'ENROLLED',
+          source: 'WEBSITE',
+          lastContacted: 'Today',
+          notes,
+          priority: 'HIGH',
+          paymentStatus,
+          paidDate,
+          assignedCourseId: matchedCourse?.id || ''
+        });
+      }
+
+      if (parsed.length === 0) {
+        setExcelError('Could not detect any rows with a "Student Name" or "Name" column.');
+        setExcelPreviewRows([]);
+        return;
+      }
+
+      setExcelPreviewRows(parsed);
+    } catch (err: any) {
+      console.error('Excel parse error:', err);
+      setExcelError(err?.message || 'Failed to read Excel file. Please ensure it is a valid .xlsx, .xls, or .csv.');
+      setExcelPreviewRows([]);
+    }
+  };
+
+  const handleConfirmExcelImport = () => {
+    if (excelPreviewRows.length === 0) return;
+    if (onBulkAddLeads) {
+      onBulkAddLeads(excelPreviewRows);
+    } else {
+      excelPreviewRows.forEach(item => onAddLead(item));
+    }
+    setIsExcelModalOpen(false);
+    setExcelFileName('');
+    setExcelPreviewRows([]);
+    setExcelError(null);
+  };
+
   return (
     <div className="space-y-5 max-w-7xl mx-auto">
       {/* Page Header */}
@@ -143,11 +301,11 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
         <div>
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">Admissions & Enrollment</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Manage student admissions and 1-month course material safe access.
+            Manage student admissions individually or via Excel, and control 1-month course material safe access.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center flex-wrap gap-2">
           <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
             <button
               onClick={() => setViewMode('table')}
@@ -166,6 +324,19 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
               Pipeline Board
             </button>
           </div>
+
+          <button
+            onClick={() => {
+              setExcelFileName('');
+              setExcelPreviewRows([]);
+              setExcelError(null);
+              setIsExcelModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-semibold rounded-lg shadow-2xs transition"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+            <span>Import Excel</span>
+          </button>
 
           <button
             onClick={() => setIsAddModalOpen(true)}
@@ -303,15 +474,24 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
                   <tr>
                     <td colSpan={7} className="py-12 text-center text-slate-400">
                       {leads.length === 0 ? (
-                        <div className="space-y-2">
-                          <p>No admissions recorded yet.</p>
-                          <button
-                            onClick={() => setIsAddModalOpen(true)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold transition"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>Add First Admission</span>
-                          </button>
+                        <div className="space-y-3">
+                          <p>No admissions recorded yet. Add manually or import an Excel sheet.</p>
+                          <div className="flex items-center justify-center gap-2">
+                            <button
+                              onClick={() => setIsExcelModalOpen(true)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-semibold transition"
+                            >
+                              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>Import from Excel</span>
+                            </button>
+                            <button
+                              onClick={() => setIsAddModalOpen(true)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold transition"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Add First Admission</span>
+                            </button>
+                          </div>
                         </div>
                       ) : (
                         'No admission records match your search filters.'
@@ -533,6 +713,127 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Import Excel Modal */}
+      {isExcelModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-xl border border-slate-200 animate-in fade-in zoom-in-95 max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+              <div className="flex items-center gap-2">
+                <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Import Admissions from Excel Sheet</h3>
+                  <p className="text-[11px] text-slate-500">Supports .xlsx, .xls, and .csv spreadsheets</p>
+                </div>
+              </div>
+              <button onClick={() => setIsExcelModalOpen(false)} className="text-slate-400 hover:text-slate-600 p-1">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4 overflow-y-auto flex-1 pr-1">
+              <div className="p-3.5 bg-emerald-50/60 border border-emerald-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs text-emerald-950">
+                  <div className="font-bold">Need the exact spreadsheet format?</div>
+                  <div className="text-[11px] text-emerald-800/80 mt-0.5">
+                    Columns: Student Name, Guardian Name, Phone, Email, Batch / Level, Course Code, Payment Status (PAID/UNPAID), Payment Date
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDownloadTemplate}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-semibold shrink-0 transition"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download Sample (.xlsx)</span>
+                </button>
+              </div>
+
+              <label className="block p-6 border-2 border-dashed border-slate-300 hover:border-emerald-500 rounded-xl bg-slate-50/70 hover:bg-emerald-50/30 transition cursor-pointer text-center">
+                <UploadCloud className="w-8 h-8 text-emerald-600 mx-auto mb-2" />
+                <div className="text-xs font-bold text-slate-800">
+                  {excelFileName ? `Selected: ${excelFileName}` : 'Click to upload Excel / CSV file'}
+                </div>
+                <div className="text-[11px] text-slate-400 mt-1">.xlsx, .xls, or .csv accepted</div>
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  onChange={handleExcelFileChange}
+                  className="hidden"
+                />
+              </label>
+
+              {excelError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{excelError}</span>
+                </div>
+              )}
+
+              {excelPreviewRows.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-bold text-slate-800 flex items-center justify-between">
+                    <span>Preview Parsed Admissions ({excelPreviewRows.length} ready)</span>
+                    <span className="text-[11px] text-emerald-700 font-semibold">1-Month timers calculated automatically</span>
+                  </div>
+                  <div className="border border-slate-200 rounded-xl overflow-hidden max-h-60 overflow-y-auto">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold sticky top-0">
+                        <tr>
+                          <th className="py-2 px-3">Student</th>
+                          <th className="py-2 px-3">Phone</th>
+                          <th className="py-2 px-3">Email</th>
+                          <th className="py-2 px-3">Payment</th>
+                          <th className="py-2 px-3">Date Paid</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {excelPreviewRows.map((row, idx) => (
+                          <tr key={idx}>
+                            <td className="py-2 px-3 font-semibold text-slate-900">{row.studentName}</td>
+                            <td className="py-2 px-3 font-mono text-slate-600">{row.phone}</td>
+                            <td className="py-2 px-3 text-slate-600">{row.email || '—'}</td>
+                            <td className="py-2 px-3">
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-bold text-[10px] ${
+                                  row.paymentStatus === 'PAID'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {row.paymentStatus}
+                              </span>
+                            </td>
+                            <td className="py-2 px-3 font-mono text-slate-600">{row.paidDate || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-4 mt-4 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setIsExcelModalOpen(false)}
+                className="px-3.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={excelPreviewRows.length === 0}
+                onClick={handleConfirmExcelImport}
+                className="px-4 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg shadow-xs transition"
+              >
+                Import {excelPreviewRows.length > 0 ? `${excelPreviewRows.length} ` : ''}Admissions
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

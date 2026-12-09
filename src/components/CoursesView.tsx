@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
@@ -17,7 +17,8 @@ import {
   ChevronDown,
   ChevronUp,
   Trash2,
-  AlertTriangle
+  AlertTriangle,
+  Clock
 } from 'lucide-react';
 import { Course, CourseMaterial, Lead, ProtectedDocument, UserSession } from '../types';
 import { checkCourseAccess, findStudentAdmission } from '../utils/accessControl';
@@ -51,6 +52,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [expandedCourseId, setExpandedCourseId] = useState<string | null>(courses[0]?.id || null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Modals
   const [isAddCourseModalOpen, setIsAddCourseModalOpen] = useState(false);
@@ -61,11 +63,22 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
   const isTeacher = currentUser.role === 'TEACHER';
   const isStudent = currentUser.role === 'STUDENT';
 
+  // Live 1-second ticker for the student "Days Remaining" countdown timer
+  useEffect(() => {
+    if (!isStudent) return;
+    setNowMs(Date.now());
+    const interval = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [isStudent]);
+
   // Find admission record for current user if student
   const studentLead = findStudentAdmission(leads, currentUser.email, currentUser.name);
   const studentAccess = checkCourseAccess(
     studentLead?.paymentStatus || (isAdmin ? 'PAID' : 'UNPAID'),
-    studentLead?.paidDate || (isAdmin ? new Date().toISOString().split('T')[0] : undefined)
+    studentLead?.paidDate || (isAdmin ? new Date().toISOString().split('T')[0] : undefined),
+    nowMs
   );
 
   // Form for New Course with Encrypted PDF
@@ -318,7 +331,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
     });
   };
 
-  // Admin download decrypted PDF (strictly real PDF, Admin only)
+  // Admin-only download handler (explicitly blocks Faculty & Students)
   const handleAdminDownloadDecrypted = async (e: React.MouseEvent, material: CourseMaterial) => {
     e.stopPropagation();
     if (!isAdmin) return;
@@ -351,6 +364,8 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
     document.body.removeChild(element);
   };
 
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+
   return (
     <div className="space-y-5 max-w-7xl mx-auto">
       {/* Page Header */}
@@ -363,7 +378,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
             </span>
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Encrypted course library. 1-Month access granted upon confirmed payment. Non-admin downloads disabled.
+            Encrypted course library. 1-Month access granted upon confirmed payment. Downloads strictly Admin-only.
           </p>
         </div>
 
@@ -381,56 +396,130 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
         )}
       </div>
 
-      {/* Access Status Banner for Student */}
+      {/* Faculty Read-Only Advisory */}
+      {isTeacher && (
+        <div className="p-3.5 rounded-xl border border-blue-200 bg-blue-50/70 text-blue-950 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" />
+            <span className="text-xs font-medium">
+              Faculty View Mode: You can view all course materials in the protected canvas reader. Downloading PDFs is restricted to Administrators only.
+            </span>
+          </div>
+          <span className="px-2 py-0.5 rounded bg-white border border-blue-200 text-[10px] font-bold text-blue-700 shrink-0">
+            DOWNLOAD DISABLED
+          </span>
+        </div>
+      )}
+
+      {/* Live Days Remaining Timer Banner for Student */}
       {isStudent && (
         <div
-          className={`p-4 rounded-xl border transition ${
+          className={`p-5 rounded-2xl border shadow-xs transition ${
             studentAccess.isActive
-              ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950'
+              ? 'bg-gradient-to-r from-emerald-50 via-white to-teal-50 border-emerald-300 text-emerald-950'
               : studentAccess.isExpired
-                ? 'bg-rose-50/70 border-rose-300 text-rose-950'
-                : 'bg-amber-50/70 border-amber-300 text-amber-950'
+                ? 'bg-rose-50/80 border-rose-300 text-rose-950'
+                : 'bg-amber-50/80 border-amber-300 text-amber-950'
           }`}
         >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-start gap-3.5">
               <div
-                className={`p-2 rounded-lg shrink-0 ${
-                  studentAccess.isActive ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+                className={`p-2.5 rounded-xl shrink-0 ${
+                  studentAccess.isActive ? 'bg-emerald-600 text-white shadow-sm' : 'bg-rose-600 text-white'
                 }`}
               >
-                {studentAccess.isActive ? <Unlock className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+                {studentAccess.isActive ? <Unlock className="w-5 h-5" /> : <Lock className="w-5 h-5" />}
               </div>
-              <div>
-                <h3 className="text-xs font-bold">
-                  {studentAccess.isActive
-                    ? `Safe Access Active • ${studentAccess.daysRemaining} Days Remaining`
-                    : studentAccess.isExpired
-                      ? 'Safe Access Expired • 1-Month Limit Elapsed'
-                      : 'Safe Locked • Admission Payment Required'}
-                </h3>
-                <p className="text-[11px] opacity-80 mt-0.5">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-sm font-extrabold">
+                    {studentAccess.isActive
+                      ? `Safe Access Active • ${studentAccess.daysRemaining} Days Remaining`
+                      : studentAccess.isExpired
+                        ? 'Safe Access Expired • 0 Days Remaining'
+                        : 'Safe Locked • Admission Payment Required'}
+                  </h3>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/80 border border-slate-200 text-slate-600">
+                    {currentUser.name}
+                  </span>
+                </div>
+                <p className="text-xs opacity-85">
                   {studentAccess.isActive ? (
                     <span>
-                      Payment verified on <strong>{studentAccess.formattedPaidDate}</strong>. Valid until{' '}
+                      Payment verified on <strong>{studentAccess.formattedPaidDate}</strong>. Course materials automatically lock after{' '}
                       <strong>{studentAccess.expiryDateString}</strong>.
                     </span>
                   ) : studentAccess.isExpired ? (
                     <span>
-                      Your 1-month access ended on <strong>{studentAccess.expiryDateString}</strong>. Contact school office to renew.
+                      Your 1-month access window ended on <strong>{studentAccess.expiryDateString}</strong>. Contact the administrator to renew access.
                     </span>
                   ) : (
                     <span>
-                      No active PAID admission found for {currentUser.name}. Access unlocks for 30 days once fee is marked PAID.
+                      No active PAID admission found for <strong>{currentUser.name}</strong>. Access unlocks for 30 days once fee is marked PAID.
                     </span>
                   )}
                 </p>
+
+                {/* 30-day Remaining Progress Bar */}
+                {studentAccess.isActive && (
+                  <div className="pt-1.5 max-w-md">
+                    <div className="w-full h-2 bg-emerald-100 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          studentAccess.daysRemaining <= 5 ? 'bg-amber-500' : 'bg-emerald-600'
+                        }`}
+                        style={{ width: `${studentAccess.countdown.percentRemaining}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
-            <div className="text-right text-[11px] font-mono text-slate-500 shrink-0">
-              {currentUser.name} ({currentUser.studentDetails?.rollNo || 'STUDENT'})
-            </div>
+            {/* Live Ticking Days Remaining Clock */}
+            {studentAccess.isActive ? (
+              <div className="flex flex-col items-start lg:items-end shrink-0">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 flex items-center gap-1 mb-1.5">
+                  <Clock className="w-3 h-3" />
+                  <span>Time Remaining Until Material Lock</span>
+                </span>
+                <div className="flex items-center gap-1.5 font-mono">
+                  <div className="px-2.5 py-1.5 bg-white border border-emerald-200 rounded-lg text-center min-w-[54px] shadow-2xs">
+                    <div className="text-base font-extrabold text-emerald-800 leading-none">
+                      {pad2(studentAccess.countdown.days)}
+                    </div>
+                    <div className="text-[9px] font-semibold text-slate-400 uppercase mt-0.5">Days</div>
+                  </div>
+                  <span className="text-emerald-600 font-bold">:</span>
+                  <div className="px-2.5 py-1.5 bg-white border border-emerald-200 rounded-lg text-center min-w-[50px] shadow-2xs">
+                    <div className="text-base font-extrabold text-emerald-800 leading-none">
+                      {pad2(studentAccess.countdown.hours)}
+                    </div>
+                    <div className="text-[9px] font-semibold text-slate-400 uppercase mt-0.5">Hrs</div>
+                  </div>
+                  <span className="text-emerald-600 font-bold">:</span>
+                  <div className="px-2.5 py-1.5 bg-white border border-emerald-200 rounded-lg text-center min-w-[50px] shadow-2xs">
+                    <div className="text-base font-extrabold text-emerald-800 leading-none">
+                      {pad2(studentAccess.countdown.minutes)}
+                    </div>
+                    <div className="text-[9px] font-semibold text-slate-400 uppercase mt-0.5">Min</div>
+                  </div>
+                  <span className="text-emerald-600 font-bold">:</span>
+                  <div className="px-2.5 py-1.5 bg-white border border-emerald-200 rounded-lg text-center min-w-[50px] shadow-2xs">
+                    <div className="text-base font-extrabold text-emerald-600 leading-none">
+                      {pad2(studentAccess.countdown.seconds)}
+                    </div>
+                    <div className="text-[9px] font-semibold text-slate-400 uppercase mt-0.5">Sec</div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="px-3.5 py-2 rounded-xl bg-white/80 border border-rose-200 text-rose-700 text-xs font-mono font-bold shrink-0 flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5" />
+                <span>0 Days Remaining</span>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -588,7 +677,16 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                               </div>
 
                               {/* Material Actions */}
-                              <div className="flex items-center gap-2 shrink-0">
+                              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                                {isStudent && studentAccess.isActive && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-mono font-semibold">
+                                    <Clock className="w-3 h-3 text-emerald-600" />
+                                    <span>
+                                      {studentAccess.countdown.days}d {pad2(studentAccess.countdown.hours)}h left
+                                    </span>
+                                  </span>
+                                )}
+
                                 {canAccess ? (
                                   <button
                                     onClick={() => handleOpenMaterial(course, mat)}
@@ -604,7 +702,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                                   </div>
                                 )}
 
-                                {/* Admin Decrypted Download (Admin Only) */}
+                                {/* Admin Decrypted Download (Strictly Admin Only - Hidden from Faculty & Students) */}
                                 {isAdmin && (
                                   <button
                                     onClick={(e) => handleAdminDownloadDecrypted(e, mat)}

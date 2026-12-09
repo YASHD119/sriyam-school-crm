@@ -21,6 +21,31 @@ export interface UserSession {
   studentDetails?: StudentProfile;
 }
 
+export type AuthProviderType = 'MANUAL' | 'GOOGLE';
+
+export interface SignupRequest {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  password?: string;
+  authProvider: AuthProviderType;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  assignedRole?: 'STUDENT' | 'TEACHER';
+  requestedAt: string;
+}
+
+export interface RegisteredUser {
+  id: string;
+  name: string;
+  email: string;
+  phone?: string;
+  password?: string;
+  authProvider: AuthProviderType;
+  role: UserRole;
+  createdAt: string;
+}
+
 export type PaymentStatus = 'PAID' | 'UNPAID';
 
 export interface Lead {

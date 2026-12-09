@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { ChevronDown, LogOut, UserPlus, BookOpen } from 'lucide-react';
-import { UserSession, TabType, Lead } from '../types';
+import { ChevronDown, LogOut, UserPlus, BookOpen, BellRing } from 'lucide-react';
+import { UserSession, TabType, Lead, RegisteredUser } from '../types';
 import { SYSTEM_USERS } from '../data/initialData';
 
 interface NavbarProps {
@@ -12,6 +12,9 @@ interface NavbarProps {
   activeLeadsCount?: number;
   coursesCount?: number;
   leads?: Lead[];
+  registeredUsers?: RegisteredUser[];
+  pendingSignupCount?: number;
+  onOpenApprovalModal?: () => void;
 }
 
 function getInitials(name: string): string {
@@ -31,29 +34,52 @@ export const Navbar: React.FC<NavbarProps> = ({
   onLogout,
   activeLeadsCount = 0,
   coursesCount = 0,
-  leads = []
+  leads = [],
+  registeredUsers = [],
+  pendingSignupCount = 0,
+  onOpenApprovalModal
 }) => {
   const [showRoleDropdown, setShowRoleDropdown] = useState(false);
   const isStudent = currentUser.role === 'STUDENT';
+  const isAdmin = currentUser.role === 'ADMIN';
 
-  // Build list of switchable users: system roles + admitted students
-  const studentSessionsFromLeads: UserSession[] = leads.map(lead => ({
-    id: `lead-user-${lead.id}`,
-    name: lead.studentName,
-    email: lead.email || `${lead.studentName.toLowerCase().replace(/\s+/g, '.')}@student.sriyam`,
-    role: 'STUDENT',
-    studentDetails: {
-      rollNo: lead.id.toUpperCase(),
-      grade: lead.gradeApplying,
-      ipAddress: '127.0.0.1'
-    }
+  // Approved registered users
+  const approvedSessions: UserSession[] = registeredUsers.map(u => ({
+    id: u.id,
+    name: u.name,
+    email: u.email,
+    role: u.role,
+    studentDetails:
+      u.role === 'STUDENT'
+        ? {
+            rollNo: u.id.toUpperCase().slice(0, 12),
+            grade: 'Registered Student',
+            ipAddress: '127.0.0.1'
+          }
+        : undefined
   }));
 
-  const switchableUsers: UserSession[] = [...SYSTEM_USERS, ...studentSessionsFromLeads];
+  // Students from Admissions not already in registeredUsers
+  const registeredEmails = new Set(registeredUsers.map(u => u.email.trim().toLowerCase()));
+  const studentSessionsFromLeads: UserSession[] = leads
+    .filter(lead => !lead.email || !registeredEmails.has(lead.email.trim().toLowerCase()))
+    .map(lead => ({
+      id: `lead-user-${lead.id}`,
+      name: lead.studentName,
+      email: lead.email || `${lead.studentName.toLowerCase().replace(/\s+/g, '.')}@student.sriyam`,
+      role: 'STUDENT',
+      studentDetails: {
+        rollNo: lead.id.toUpperCase(),
+        grade: lead.gradeApplying,
+        ipAddress: '127.0.0.1'
+      }
+    }));
+
+  const switchableUsers: UserSession[] = [...SYSTEM_USERS, ...approvedSessions, ...studentSessionsFromLeads];
 
   return (
     <header className="sticky top-0 z-30 bg-white border-b border-slate-200/80 shadow-sm backdrop-blur-md">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2">
         {/* Left: Brand / Logo */}
         <div className="flex items-center space-x-3">
           <div className="w-9 h-9 rounded-xl bg-white p-1 border border-slate-200 shadow-sm flex items-center justify-center overflow-hidden ring-1 ring-emerald-500/20">
@@ -115,8 +141,22 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
         </nav>
 
-        {/* Right: Role Switcher & User Menu */}
-        <div className="flex items-center space-x-3">
+        {/* Right: Pending Approvals + Role Switcher + User Menu */}
+        <div className="flex items-center space-x-2.5">
+          {isAdmin && pendingSignupCount > 0 && onOpenApprovalModal && (
+            <button
+              onClick={onOpenApprovalModal}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold transition animate-pulse"
+              title="Review Pending Account Sign-Ups"
+            >
+              <BellRing className="w-3.5 h-3.5 text-amber-600" />
+              <span className="hidden sm:inline">Approvals</span>
+              <span className="px-1.5 py-0.2 rounded-full bg-amber-600 text-white text-[10px] font-bold">
+                {pendingSignupCount}
+              </span>
+            </button>
+          )}
+
           <div className="relative">
             <button
               onClick={() => setShowRoleDropdown(!showRoleDropdown)}
@@ -133,7 +173,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       : 'text-emerald-700'
                 }`}
               >
-                {currentUser.role === 'ADMIN' ? 'Admin' : currentUser.role === 'TEACHER' ? 'Teacher' : 'Student'}
+                {currentUser.role === 'ADMIN' ? 'Admin' : currentUser.role === 'TEACHER' ? 'Faculty' : 'Student'}
               </span>
               <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
             </button>
@@ -145,7 +185,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               >
                 <div className="px-3 py-1.5 border-b border-slate-100">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Switch Role / Preview Student
+                    Switch Role / Preview User
                   </span>
                 </div>
 
@@ -181,7 +221,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                               : 'bg-emerald-100 text-emerald-700'
                         }`}
                       >
-                        {user.role}
+                        {user.role === 'TEACHER' ? 'FACULTY' : user.role}
                       </span>
                     </button>
                   ))}
@@ -198,7 +238,11 @@ export const Navbar: React.FC<NavbarProps> = ({
             <div className="hidden lg:block text-left">
               <div className="text-xs font-bold text-slate-900 leading-tight">{currentUser.name}</div>
               <div className="text-[10px] text-slate-500">
-                {isStudent ? currentUser.studentDetails?.rollNo : currentUser.role}
+                {isStudent
+                  ? currentUser.studentDetails?.rollNo
+                  : currentUser.role === 'TEACHER'
+                    ? 'FACULTY'
+                    : currentUser.role}
               </div>
             </div>
 
