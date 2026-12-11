@@ -32,6 +32,7 @@ import {
   apiBulkAddLeads,
   apiCreateCourseWithPdf,
   apiDeleteCourse,
+  apiDeleteMaterial,
   apiLogAuditEvent,
   apiRejectSignup,
   apiSubmitSignup,
@@ -208,6 +209,11 @@ export function App() {
     applyBootstrap(updated);
   };
 
+  const handleDeleteMaterial = async (materialId: string) => {
+    const updated = await apiDeleteMaterial(materialId);
+    applyBootstrap(updated);
+  };
+
   const handleOpenDoc = (doc: ProtectedDocument) => {
     if (!currentUser) return;
     setActiveProtectedDoc(doc);
@@ -282,6 +288,7 @@ export function App() {
                   onOpenDocument={handleOpenDoc}
                   onCreateCourseWithPdf={handleCreateCourseWithPdf}
                   onDeleteCourse={handleDeleteCourse}
+                  onDeleteMaterial={handleDeleteMaterial}
                   onUploadMaterialToCourse={handleUploadMaterialToCourse}
                   onLogSecurityEvent={logSecurityEvent}
                 />

@@ -43,6 +43,7 @@ interface CoursesViewProps {
     file: File;
   }) => Promise<string>;
   onDeleteCourse?: (courseId: string) => Promise<void> | void;
+  onDeleteMaterial?: (materialId: string) => Promise<void> | void;
   onUploadMaterialToCourse: (params: {
     courseId: string;
     title: string;
@@ -60,6 +61,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
   onOpenDocument,
   onCreateCourseWithPdf,
   onDeleteCourse,
+  onDeleteMaterial,
   onUploadMaterialToCourse,
   onLogSecurityEvent
 }) => {
@@ -72,6 +74,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
   const [isAddCourseModalOpen, setIsAddCourseModalOpen] = useState(false);
   const [selectedCourseForMaterial, setSelectedCourseForMaterial] = useState<Course | null>(null);
   const [courseToDelete, setCourseToDelete] = useState<Course | null>(null);
+  const [materialToDelete, setMaterialToDelete] = useState<{ course: Course; material: CourseMaterial } | null>(null);
 
   const isAdmin = currentUser.role === 'ADMIN';
   const isTeacher = currentUser.role === 'TEACHER';
@@ -649,16 +652,30 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                                   </div>
                                 )}
 
-                                {/* Admin Decrypted Download (Strictly Admin Only - Hidden from Faculty & Students) */}
+                                {/* Admin Decrypted Download & Delete (Strictly Admin Only - Hidden from Faculty & Students) */}
                                 {isAdmin && (
-                                  <button
-                                    onClick={(e) => handleAdminDownloadDecrypted(e, mat)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-emerald-400 text-xs font-medium rounded-lg transition"
-                                    title="Administrator Decrypted Download"
-                                  >
-                                    <Download className="w-3.5 h-3.5" />
-                                    <span>Download PDF</span>
-                                  </button>
+                                  <>
+                                    <button
+                                      onClick={(e) => handleAdminDownloadDecrypted(e, mat)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-emerald-400 text-xs font-medium rounded-lg transition"
+                                      title="Administrator Decrypted Download"
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                      <span>Download PDF</span>
+                                    </button>
+
+                                    <button
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setMaterialToDelete({ course, material: mat });
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-xs font-medium rounded-lg transition"
+                                      title="Delete Study PDF"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      <span className="hidden sm:inline">Delete</span>
+                                    </button>
+                                  </>
                                 )}
                               </div>
                             </div>
@@ -901,6 +918,43 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                 className="px-3.5 py-1.5 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-lg transition"
               >
                 Delete Course
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Individual Study PDF Confirmation Modal */}
+      {materialToDelete && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl border border-slate-200 animate-in fade-in zoom-in-95">
+            <div className="flex items-center gap-3 mb-3">
+              <div className="p-2.5 bg-rose-50 text-rose-600 rounded-xl">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Delete Study PDF</h3>
+                <p className="text-xs text-slate-500">This action cannot be undone.</p>
+              </div>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed mb-4">
+              Are you sure you want to delete <strong className="text-slate-900">{materialToDelete.material.title}</strong> ({materialToDelete.material.fileName}) from <strong className="text-slate-800">{materialToDelete.course.title}</strong>?
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                onClick={() => setMaterialToDelete(null)}
+                className="px-3.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  if (onDeleteMaterial) await onDeleteMaterial(materialToDelete.material.id);
+                  setMaterialToDelete(null);
+                }}
+                className="px-3.5 py-1.5 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-lg transition"
+              >
+                Delete PDF
               </button>
             </div>
           </div>

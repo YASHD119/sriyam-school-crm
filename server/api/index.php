@@ -593,6 +593,39 @@ if ($action === 'material_add' && $method === 'POST') {
     respond(['ok' => true, 'data' => fetchAllState($pdo)]);
 }
 
+if ($action === 'material_delete' && $method === 'POST') {
+    $body = getJsonBody();
+    $materialId = trim((string) ($body['id'] ?? ''));
+
+    $matStmt = $pdo->prepare('SELECT id, course_id, title, pdf_url FROM course_materials WHERE id = ? LIMIT 1');
+    $matStmt->execute([$materialId]);
+    $mat = $matStmt->fetch();
+
+    if (!$mat) {
+        respond(['ok' => false, 'message' => 'Study material not found.'], 404);
+    }
+
+    if (!empty($mat['pdf_url']) && strpos($mat['pdf_url'], '/uploads/') === 0) {
+        $filePath = dirname(__DIR__) . $mat['pdf_url'];
+        if (is_file($filePath)) {
+            @unlink($filePath);
+        }
+    }
+
+    $del = $pdo->prepare('DELETE FROM course_materials WHERE id = ?');
+    $del->execute([$materialId]);
+
+    logAudit($pdo, [
+        'actorName' => 'Administrator',
+        'actorRole' => 'ADMIN',
+        'action' => 'DOCUMENT_VIEWED',
+        'documentTitle' => $mat['title'],
+        'details' => "Deleted study material {$materialId} from course {$mat['course_id']}"
+    ]);
+
+    respond(['ok' => true, 'data' => fetchAllState($pdo)]);
+}
+
 if ($action === 'course_delete' && $method === 'POST') {
     $body = getJsonBody();
     $courseId = trim((string) ($body['id'] ?? ''));

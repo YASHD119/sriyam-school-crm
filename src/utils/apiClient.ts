@@ -212,6 +212,17 @@ export async function apiDeleteCourse(id: string): Promise<BootstrapPayload> {
   return json.data;
 }
 
+export async function apiDeleteMaterial(id: string): Promise<BootstrapPayload> {
+  const res = await fetch(`${API_BASE}?action=material_delete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id })
+  });
+  const json = await parseJson<{ ok: boolean; data?: BootstrapPayload; message?: string }>(res);
+  if (!json.ok || !json.data) throw new Error(json.message || 'Failed to delete study PDF');
+  return json.data;
+}
+
 export async function apiLogAuditEvent(event: Omit<SecurityAuditLog, 'id'>): Promise<void> {
   try {
     await fetch(`${API_BASE}?action=audit`, {
