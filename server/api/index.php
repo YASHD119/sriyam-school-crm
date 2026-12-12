@@ -499,6 +499,39 @@ if ($action === 'lead_payment' && $method === 'POST') {
     respond(['ok' => true, 'data' => fetchAllState($pdo)]);
 }
 
+if ($action === 'lead_delete' && $method === 'POST') {
+    $body = getJsonBody();
+    $actorRole = strtoupper(trim((string) ($body['actorRole'] ?? '')));
+    if ($actorRole !== 'ADMIN') {
+        respond(['ok' => false, 'message' => 'Forbidden: Only administrators can delete admissions.'], 403);
+    }
+
+    $leadId = trim((string) ($body['id'] ?? ''));
+    if ($leadId === '') {
+        respond(['ok' => false, 'message' => 'Admission ID is required.'], 400);
+    }
+
+    $sel = $pdo->prepare('SELECT id, student_name FROM leads WHERE id = ? LIMIT 1');
+    $sel->execute([$leadId]);
+    $lead = $sel->fetch();
+
+    if (!$lead) {
+        respond(['ok' => false, 'message' => 'Admission record not found.'], 404);
+    }
+
+    $del = $pdo->prepare('DELETE FROM leads WHERE id = ?');
+    $del->execute([$leadId]);
+
+    logAudit($pdo, [
+        'actorName' => 'Administrator',
+        'actorRole' => 'ADMIN',
+        'action' => 'DOCUMENT_VIEWED',
+        'details' => "Deleted admission record {$leadId} ({$lead['student_name']})"
+    ]);
+
+    respond(['ok' => true, 'data' => fetchAllState($pdo)]);
+}
+
 if ($action === 'course_create' && $method === 'POST') {
     if (!isset($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) {
         respond(['ok' => false, 'message' => 'A valid PDF file upload is required.'], 400);

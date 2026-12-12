@@ -14,7 +14,9 @@ import {
   BookOpen,
   FileSpreadsheet,
   Download,
-  UploadCloud
+  UploadCloud,
+  Trash2,
+  AlertTriangle
 } from 'lucide-react';
 import { Lead, PaymentStatus, Course } from '../types';
 import { checkCourseAccess } from '../utils/accessControl';
@@ -22,10 +24,12 @@ import { checkCourseAccess } from '../utils/accessControl';
 interface LeadPipelineViewProps {
   leads: Lead[];
   courses: Course[];
+  isAdmin?: boolean;
   onAddLead: (lead: Omit<Lead, 'id' | 'createdAt'>) => void;
   onBulkAddLeads?: (leads: Omit<Lead, 'id' | 'createdAt'>[]) => void;
   onUpdateLeadStatus: (leadId: string, nextStatus: Lead['status']) => void;
   onUpdateLeadPayment: (leadId: string, paymentStatus: PaymentStatus, paidDate?: string, assignedCourseId?: string) => void;
+  onDeleteLead?: (leadId: string) => Promise<void> | void;
 }
 
 const STAGES: { id: Lead['status']; title: string; color: string }[] = [
@@ -67,10 +71,12 @@ function getCol(row: Record<string, unknown>, candidates: string[]): string {
 export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
   leads,
   courses,
+  isAdmin = false,
   onAddLead,
   onBulkAddLeads,
   onUpdateLeadStatus,
-  onUpdateLeadPayment
+  onUpdateLeadPayment,
+  onDeleteLead
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedTrack, setSelectedTrack] = useState<string>('ALL');
@@ -79,6 +85,7 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isExcelModalOpen, setIsExcelModalOpen] = useState(false);
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
+  const [leadToDelete, setLeadToDelete] = useState<Lead | null>(null);
 
   // Excel import state
   const [excelFileName, setExcelFileName] = useState<string>('');
@@ -605,12 +612,24 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
                         </td>
 
                         <td className="py-3 px-4 text-right">
-                          <button
-                            onClick={() => setSelectedLead(lead)}
-                            className="px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md transition"
-                          >
-                            Details
-                          </button>
+                          <div className="inline-flex items-center gap-1.5 justify-end">
+                            <button
+                              onClick={() => setSelectedLead(lead)}
+                              className="px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md transition"
+                            >
+                              Details
+                            </button>
+                            {isAdmin && (
+                              <button
+                                onClick={() => setLeadToDelete(lead)}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition"
+                                title="Delete Admission (Admin Only)"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline">Delete</span>
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1096,20 +1115,76 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
                 </p>
               </div>
 
-              {selectedLead.status !== 'ENROLLED' && (
-                <div className="pt-3 border-t border-slate-100 flex justify-end">
-                  <button
-                    onClick={() => {
-                      onUpdateLeadStatus(selectedLead.id, 'ENROLLED');
-                      setSelectedLead(null);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg text-xs shadow-xs transition"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Confirm Enrollment</span>
-                  </button>
+              {(isAdmin || selectedLead.status !== 'ENROLLED') && (
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                  <div>
+                    {isAdmin && (
+                      <button
+                        onClick={() => {
+                          const target = selectedLead;
+                          setSelectedLead(null);
+                          setLeadToDelete(target);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 font-semibold rounded-lg text-xs transition"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete Admission</span>
+                      </button>
+                    )}
+                  </div>
+                  {selectedLead.status !== 'ENROLLED' && (
+                    <button
+                      onClick={() => {
+                        onUpdateLeadStatus(selectedLead.id, 'ENROLLED');
+                        setSelectedLead(null);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg text-xs shadow-xs transition"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Confirm Enrollment</span>
+                    </button>
+                  )}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Admission Confirmation Modal (Admin Only) */}
+      {isAdmin && leadToDelete && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl border border-slate-200 animate-in fade-in zoom-in-95">
+            <div className="flex items-center gap-3 mb-3">
+              <div className="p-2.5 bg-rose-50 text-rose-600 rounded-xl">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Delete Admission</h3>
+                <p className="text-xs text-slate-500">This action cannot be undone.</p>
+              </div>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed mb-4">
+              Are you sure you want to permanently delete the admission record for{' '}
+              <strong className="text-slate-900">{leadToDelete.studentName}</strong>
+              {leadToDelete.email ? ` (${leadToDelete.email})` : ''}?
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                onClick={() => setLeadToDelete(null)}
+                className="px-3.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  if (onDeleteLead) await onDeleteLead(leadToDelete.id);
+                  setLeadToDelete(null);
+                }}
+                className="px-3.5 py-1.5 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-lg transition"
+              >
+                Delete Admission
+              </button>
             </div>
           </div>
         </div>

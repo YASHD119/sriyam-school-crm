@@ -32,6 +32,7 @@ import {
   apiBulkAddLeads,
   apiCreateCourseWithPdf,
   apiDeleteCourse,
+  apiDeleteLead,
   apiDeleteMaterial,
   apiLogAuditEvent,
   apiRejectSignup,
@@ -178,6 +179,12 @@ export function App() {
     applyBootstrap(updated);
   };
 
+  const handleDeleteLead = async (leadId: string) => {
+    if (!currentUser || currentUser.role !== 'ADMIN') return;
+    const updated = await apiDeleteLead(leadId, currentUser.role);
+    applyBootstrap(updated);
+  };
+
   const handleCreateCourseWithPdf = async (params: {
     title: string;
     code: string;
@@ -272,10 +279,12 @@ export function App() {
                 <LeadPipelineView
                   leads={leads}
                   courses={courses}
+                  isAdmin={isAdmin}
                   onAddLead={handleAddLead}
                   onBulkAddLeads={handleBulkAddLeads}
                   onUpdateLeadStatus={handleUpdateLeadStatus}
                   onUpdateLeadPayment={handleUpdateLeadPayment}
+                  onDeleteLead={handleDeleteLead}
                 />
               )}
 

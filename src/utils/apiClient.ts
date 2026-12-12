@@ -6,7 +6,8 @@ import {
   RegisteredUser,
   SecurityAuditLog,
   SignupRequest,
-  UserSession
+  UserSession,
+  UserRole
 } from '../types';
 
 export interface BootstrapPayload {
@@ -146,6 +147,17 @@ export async function apiUpdateLeadPayment(
   });
   const json = await parseJson<{ ok: boolean; data?: BootstrapPayload; message?: string }>(res);
   if (!json.ok || !json.data) throw new Error(json.message || 'Failed to update payment');
+  return json.data;
+}
+
+export async function apiDeleteLead(id: string, actorRole: UserRole): Promise<BootstrapPayload> {
+  const res = await fetch(`${API_BASE}?action=lead_delete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, actorRole })
+  });
+  const json = await parseJson<{ ok: boolean; data?: BootstrapPayload; message?: string }>(res);
+  if (!json.ok || !json.data) throw new Error(json.message || 'Failed to delete admission');
   return json.data;
 }
 
