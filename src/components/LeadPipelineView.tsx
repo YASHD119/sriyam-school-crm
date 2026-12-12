@@ -469,13 +469,13 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
             <table className="w-full text-left text-xs text-slate-700">
               <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                 <tr>
-                  <th className="py-3 px-4">Student & Contact</th>
-                  <th className="py-3 px-4">Assigned Course</th>
-                  <th className="py-3 px-4">Stage</th>
-                  <th className="py-3 px-4">Payment Status</th>
-                  <th className="py-3 px-4">Payment Date</th>
-                  <th className="py-3 px-4">1-Month Safe Timer</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  <th className="py-3 px-3">Student & Contact</th>
+                  <th className="py-3 px-3">Assigned Course</th>
+                  <th className="py-3 px-3">Stage</th>
+                  <th className="py-3 px-3">Payment Status</th>
+                  <th className="py-3 px-3">Payment Date</th>
+                  <th className="py-3 px-3">1-Month Safe Timer</th>
+                  <th className="py-3 px-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -514,7 +514,7 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
 
                     return (
                       <tr key={lead.id} className="hover:bg-slate-50/60 transition">
-                        <td className="py-3 px-4">
+                        <td className="py-3 px-3">
                           <div className="font-semibold text-slate-900 text-xs">{lead.studentName}</div>
                           {lead.guardianName && (
                             <div className="text-[11px] text-slate-500 mt-0.5">Guardian: {lead.guardianName}</div>
@@ -524,23 +524,23 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
                             {lead.email && (
                               <>
                                 <span>•</span>
-                                <span className="truncate max-w-[160px]">{lead.email}</span>
+                                <span className="truncate max-w-[140px]">{lead.email}</span>
                               </>
                             )}
                           </div>
                         </td>
 
-                        <td className="py-3 px-4">
+                        <td className="py-3 px-3">
                           <div className="text-slate-800 font-medium">{lead.gradeApplying}</div>
                           {assignedCourse && (
                             <div className="inline-flex items-center gap-1 text-[11px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200/50 mt-1">
                               <BookOpen className="w-3 h-3 shrink-0" />
-                              <span className="truncate max-w-[200px]">{assignedCourse.title}</span>
+                              <span className="truncate max-w-[170px]">{assignedCourse.title}</span>
                             </div>
                           )}
                         </td>
 
-                        <td className="py-3 px-4">
+                        <td className="py-3 px-3">
                           <span
                             className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
                               lead.status === 'ENROLLED'
@@ -556,11 +556,11 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
                           </span>
                         </td>
 
-                        <td className="py-3 px-4">
+                        <td className="py-3 px-3">
                           <select
                             value={lead.paymentStatus}
                             onChange={(e) => handleInlinePaymentChange(lead.id, e.target.value as PaymentStatus, lead.paidDate)}
-                            className={`text-xs font-semibold rounded-lg px-2.5 py-1.5 border transition cursor-pointer focus:outline-none focus:ring-2 ${
+                            className={`text-xs font-semibold rounded-lg px-2 py-1.5 border transition cursor-pointer focus:outline-none focus:ring-2 ${
                               lead.paymentStatus === 'PAID'
                                 ? 'bg-emerald-50 text-emerald-800 border-emerald-300 focus:ring-emerald-400'
                                 : 'bg-slate-50 text-slate-700 border-slate-300 focus:ring-slate-400'
@@ -571,7 +571,7 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
                           </select>
                         </td>
 
-                        <td className="py-3 px-4">
+                        <td className="py-3 px-3">
                           {lead.paymentStatus === 'PAID' ? (
                             <input
                               type="date"
@@ -584,7 +584,7 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
                           )}
                         </td>
 
-                        <td className="py-3 px-4">
+                        <td className="py-3 px-3">
                           {lead.paymentStatus === 'PAID' ? (
                             access.isActive ? (
                               <div className="space-y-0.5">
@@ -611,7 +611,7 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
                           )}
                         </td>
 
-                        <td className="py-3 px-4 text-right">
+                        <td className="py-3 px-3 text-right">
                           <div className="inline-flex items-center gap-1.5 justify-end">
                             <button
                               onClick={() => setSelectedLead(lead)}
@@ -622,11 +622,11 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
                             {isAdmin && (
                               <button
                                 onClick={() => setLeadToDelete(lead)}
-                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition"
+                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-md transition"
                                 title="Delete Admission (Admin Only)"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
-                                <span className="hidden sm:inline">Delete</span>
+                                <span>Delete</span>
                               </button>
                             )}
                           </div>
@@ -671,13 +671,27 @@ export const LeadPipelineView: React.FC<LeadPipelineViewProps> = ({
                         >
                           <div className="flex items-center justify-between gap-1 mb-1.5">
                             <span className="text-[10px] font-semibold text-slate-500 truncate">{lead.gradeApplying}</span>
-                            <span
-                              className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
-                                lead.priority === 'HIGH' ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-600'
-                              }`}
-                            >
-                              {lead.priority}
-                            </span>
+                            <div className="flex items-center gap-1">
+                              <span
+                                className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                                  lead.priority === 'HIGH' ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {lead.priority}
+                              </span>
+                              {isAdmin && (
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setLeadToDelete(lead);
+                                  }}
+                                  className="p-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded transition"
+                                  title="Delete Admission"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
                           </div>
 
                           <h4 className="text-xs font-bold text-slate-900 group-hover:text-emerald-700 transition">
